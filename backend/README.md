@@ -1,56 +1,56 @@
 # Speech assistant backend
 
-Copy these files into the repository's backend folder, preserving backend-task.md.
-Aswini owns main.py, setup and React integration. Teammate owns pipeline.py,
-AI imports and latency. Run smoke.py together before integrating.
+Merge this backend folder into the cloned repository alongside ai-layer and frontend.
+Keep the AI team's existing files. Python 3.11+ required.
 
-## Local demo (Windows PowerShell, Python 3.11+)
-From backend run
+## Windows PowerShell from backend
 
     py -m venv .venv
-    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+    .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r ..\ai-layer\requirements.txt
+    .\.venv\Scripts\python.exe test_team.py
     .\.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
 
-With an active virtual environment use uvicorn main:app --reload --port 8000.
-In a second terminal in backend run .\.venv\Scripts\python.exe smoke.py
-with default settings. Each two binary frames give a fixed transcript.
-The demo echoes text and produces a short tone. No keys required.
-GET /health returns status and mode. POST /api/chat accepts JSON
-{"message":"Hi"} and returns plain text. Test at http://127.0.0.1:8000/docs.
+With a virtual environment active use uvicorn main:app --reload --port 8000.
+The offline team test uses the actual AI modules with mocked provider responses.
+If using a SOCKS proxy, install socksio as well.
+Default demo mode uses no keys. In another backend terminal run
+.\.venv\Scripts\python.exe smoke.py against demo mode.
+Two binary frames up to 64 KiB each simulate a turn with a fixed partial and
+final transcript, echo reply and tone. Do not use demo for latency claims.
 
-## Proposed contract for team review
-Default browser origin is http://localhost:5173. Override FRONTEND_ORIGIN
-in backend/.env for another origin. Connect to ws://127.0.0.1:8000/ws/voice.
-Send {"type":"start_session"} and wait for session_ready with mode.
-Send binary signed PCM16 little endian mono 16 kHz, 640 bytes per 20 ms.
-Use resampled PCM, not a MediaRecorder WebM blob. Alternatively send
-{"type":"text_message","text":"Hi"} for spoken replies.
-All server messages are JSON with type. Replace transcript_partial text,
-commit transcript_final text. Append assistant_text text deltas.
-Queue assistant_audio audio (base64, mime_type audio/wav) as independent
-WAV clips in arrival order. assistant_done ends generation.
-Response events carry increasing turn_id per connection. On interrupt,
-stop playback immediately, clear queued clips, send {"type":"interrupt"}
-and ignore response events through the interrupted acknowledgement.
-Discard old turn IDs including delayed playback callbacks. Clear old
-playback on a newer turn. Errors use type error with message.
-Send {"type":"stop_session"} to close.
+## Team mode
 
-## Real integration pending
-Confirm formats, names and end-of-speech semantics with both teams.
-Install AI dependencies and copy .env.example to .env. Set AI_MODE=team
-and configure provider keys on the server only. Restart. Adjust pipeline.py
-to match sibling ai-layer modules when available. Proposed interfaces
+Copy .env.example to backend/.env if absent. Set AI_MODE=team and put
+GEMINI_API_KEY and ANTHROPIC_API_KEY in backend/.env or ai-layer/.env.
+Omit empty key lines in backend/.env if using ai-layer/.env.
+Keep credentials out of React and Git. Restart after configuration changes.
+GET http://127.0.0.1:8000/health reports the mode. It does not check credentials.
+At /docs test POST /api/chat with {"message":"Hello"} for a plain text answer.
+Actual provider calls may incur charges.
 
-- stt.transcribe(async byte iterator) yields (text, is_final) asynchronously
-  for the session. Final means end of utterance.
-- llm.generate_response(text) returns awaited string or async text deltas.
-- tts.generate_speech(sentence) returns awaited WAV bytes or an async
-  stream of independently playable WAV clips. Adapt raw fragments first.
+## Proposed React contract for team mode
 
-Use nonblocking functions. Test a real mic, transcript accuracy, audible
-reply, interruption during playback, next turn and typed fallback together.
-Record first_audio_ms from Uvicorn for several real turns, comparing each
-to 1500 ms. Timing starts on STT final and ends after first audio send.
-It excludes browser playback and any delay before STT final. Demo timing
-includes a deliberate 100 ms test delay and cannot establish real latency.
+Use origin http://localhost:5173 or set FRONTEND_ORIGIN to the exact React origin.
+Connect to ws://127.0.0.1:8000/ws/voice and send
+{"type":"start_session","mime_type":"audio/webm"} or choose audio/wav.
+Wait for session_ready with mode team. For each utterance collect MediaRecorder
+chunks until onstop and send the combined WebM Blob in ONE binary message
+(max 8 MiB). Use a new recording per turn. Raw PCM frames are unsupported.
+Alternatively send {"type":"text_message","text":"Hello"} for a spoken reply.
+
+JSON type order for voice is transcript_final (text), assistant_text (text),
+assistant_audio (audio as base64, mime_type audio/wav), assistant_done.
+Output is mono 24 kHz 16-bit WAV. Queue audio clips in arrival order.
+Typed messages skip the transcript. Show error.message on error events.
+On interruption clear playback and queued clips immediately, send
+{"type":"interrupt"} and ignore responses until interrupted. Reject stale
+turn_id values, including delayed playback callbacks. A new turn supersedes
+the previous one. Provider threads may finish after cancellation but stale
+output is discarded. Send {"type":"stop_session"} to close.
+
+Team STT provides a single final transcript. Streaming partial transcripts
+require a new AI interface. The first_audio_ms log runs from recording receipt
+to first audio send, including STT. Receipt approximates end of speech and
+excludes browser recording finalization, upload and playback. Compare real
+measurements with 1500 ms. Verify real keys, model access, mic, playback,
+interrupt and next turn in React before sign-off.

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice test · Speech assistant</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff4f6;color:#173345;font:16px/1.5 system-ui}main{max-width:760px;margin:5vh auto;padding:20px}header,nav,form{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}h1{letter-spacing:-1px;margin:0}small,label{font-weight:650;color:#456278}section{background:white;border:1px solid #d8e3e7;margin:16px 0;padding:22px;border-radius:18px}button,input{font:inherit;padding:11px 16px;border-radius:10px;border:1px solid #bad0d7}button{cursor:pointer;background:#173345;color:white;border:0;font-weight:600}button:disabled{opacity:.42;cursor:default}#record{background:#007765}#interrupt{background:#a33045}input{flex:1;min-width:140px}#state{color:#006759;font-weight:650}#timing{font-size:23px}p{overflow-wrap:anywhere;white-space:pre-wrap;margin:6px 0 18px}audio{width:100%}summary{cursor:pointer}pre{white-space:pre-wrap;max-height:180px;overflow:auto}
+</style>
+<main>
+<header><div><small>HANDS-FREE VOICE TEST</small><h1>Speech assistant</h1></div><button id="connect">Start conversation</button></header>
+<section><h2 id="state" role="status">Microphone off</h2>
+<meter id="level" min="0" max="0.12" style="width:100%"></meter>
+<p>Speak, then pause for 0.8 seconds. Talk over a reply to interrupt it. Headphones help prevent echo.</p>
+<label>Microphone threshold <input type="range" id="gate" min="3" max="90" value="16"></label>
+<p>Raise it for background noise. Lower it for soft voices.</p>
+<small>The microphone stays active until you end the conversation. Detected speech is sent to your backend. Team mode may incur API charges.</small></section>
+<section><small>YOUR QUESTION</small><p id="heard">—</p><small>ASSISTANT</small><p id="answer">—</p>
+<small>END OF DETECTED SPEECH TO FIRST PLAYBACK</small><div id="timing">—</div></section>
+<details open><summary>Connection events</summary><pre id="events"></pre></details></main>
+<script>
+const el=id=>document.getElementById(id)
+function log(s){el('events').textContent=(new Date().toLocaleTimeString()+'  '+s+'\n'+el('events').textContent).slice(0,2000)}
+function wav(frames,rate){
+ const size=frames.length*frames[0].length*2, b=new ArrayBuffer(44+size),v=new DataView(b)
+ function str(i,s){for(const c of s)v.setUint8(i++,c.charCodeAt(0))}
+ function u(i,n){v.setUint32(i,n,true)}
+ str(0,'RIFF');u(4,size+36);str(8,'WAVEfmt ');u(16,16);u(20,65537)
+ u(24,rate);u(28,rate*2);u(32,1048578);str(36,'data');u(40,size)
+ let i=44
+ for(const frame of frames)for(const x of frame){v.setInt16(i,Math.max(-1,Math.min(1,x))*32767,true);i+=2}
+ return b
+}
+if(location.origin!=='http://localhost:5173'){
+ el('state').textContent='Open this page using the local test server'
+ el('connect').disabled=true
+ el('state').insertAdjacentHTML('afterend','<p>Save hands_free_fixed.html in voice-testing, start the server on port 5173, then <a href="http://localhost:5173/hands_free_fixed.html" target="_blank" rel="noopener">open the localhost test page</a>.</p>')
+}
+let active=null
+el('connect').onclick=async()=>{
+ if(active){active();return}
+ let ctx,mic,ws,node,mode='',closed=false,ready=false,recording=false,busy=false
+ let pre=[],frames=[],loud=0,quiet=0,waitingAck=0,cutoff=0,epoch=0,lastVoice=0
+ let sources=new Set(),next=0,pending=0,done=false,chain=Promise.resolve()
+ function status(s){if(!closed)el('state').textContent=(mode?mode.toUpperCase()+' · ':'')+s}
+ function silence(){
+ epoch++;for(const src of sources)src.stop()
+ sources.clear();next=0;pending=0;done=false;chain=Promise.resolve()
+ }
+ function stop(reason='Microphone off'){
+ if(closed)return
+ closed=true;active=null;silence();node?.disconnect();mic?.getTracks().forEach(t=>t.stop())
+ ws?.close();ctx?.close();el('level').value=0;el('connect').textContent='Start conversation'
+ el('state').textContent=reason;log(reason)
+ }
+ active=stop;el('connect').textContent='End conversation';status('Starting microphone…')
+ function idle(){if(done&&!pending&&!sources.size&&!recording){busy=false;status('Listening')}}
+ function play(audio){
+ const token=epoch;pending++
+ chain=chain.then(async()=>{
+ if(token!==epoch)return
+ const data=Uint8Array.from(atob(audio),c=>c.charCodeAt(0))
+ const buf=await ctx.decodeAudioData(data.buffer)
+ if(token!==epoch)return
+ if(ctx.state!=='running')await ctx.resume()
+ if(token!==epoch)return
+ const src=ctx.createBufferSource();src.buffer=buf;src.connect(ctx.destination)
+ sources.add(src);pending--;src.onended=()=>{sources.delete(src);if(token===epoch)idle()}
+ next=Math.max(next,ctx.currentTime);src.start(next);next+=buf.duration
+ status('Speaking · you can interrupt');log('Playback started')
+ if(lastVoice){el('timing').textContent=Math.round(performance.now()-lastVoice)+' ms';lastVoice=0}
+ }).catch(e=>{if(token===epoch)stop('Playback failed · '+e.message)})
+ }
+ function capture(f){
+ if(!ready||closed)return
+ let sum=0;for(const x of f)sum+=x*x
+ const rms=Math.sqrt(sum/f.length);el('level').value=rms
+ const threshold=Number(el('gate').value)/1000
+ const voice=rms>threshold*(recording?0.65:sources.size?1.45:1)
+ if(!recording){
+ pre.push(f);if(pre.length>16)pre.shift()
+ loud=voice?loud+1:0
+ if(loud<6)return
+ if(busy){
+ silence();busy=false;waitingAck++
+ ws.send(JSON.stringify({type:'interrupt'}));log('Automatic interruption')
+ }
+ recording=true;frames=pre;pre=[];quiet=loud=0;lastVoice=performance.now()
+ for(const id of ['heard','answer','timing'])el(id).textContent='—'
+ status('Hearing you…');return
+ }
+ frames.push(f)
+ if(voice){quiet=0;lastVoice=performance.now()}else quiet++
+ if(quiet<40&&frames.length<1500)return
+ if(frames.length>=1500){stop('30-second limit reached. Check background noise and restart.');return}
+ recording=false;busy=true;done=false
+ if(mode==='team')ws.send(wav(frames,ctx.sampleRate))
+ else{ws.send(new Uint8Array(640));ws.send(new Uint8Array(640))}
+ frames=[];status('Thinking · you can interrupt');log('Sent recording')
+ }
+ try{
+ ctx=new AudioContext({sampleRate:16000});await ctx.resume()
+ if(closed)return
+ mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false,channelCount:1}})
+ if(closed){mic.getTracks().forEach(t=>t.stop());return}
+ mic.getAudioTracks()[0].onended=()=>stop('Microphone disconnected')
+ // Collect 20 ms frames without fetching a worklet or loading blob URLs.
+ node=ctx.createScriptProcessor(512,1,1)
+ let frame=new Float32Array(Math.round(ctx.sampleRate/50)),pos=0
+ node.onaudioprocess=e=>{
+  if(closed)return
+  for(const sample of e.inputBuffer.getChannelData(0)){
+   frame[pos++]=sample
+   if(pos===frame.length){capture(frame);frame=new Float32Array(frame.length);pos=0}
+  }
+ }
+ ctx.createMediaStreamSource(mic).connect(node);node.connect(ctx.destination)
+ ws=new WebSocket('ws://127.0.0.1:8000/ws/voice')
+ ws.onopen=()=>ws.send(JSON.stringify({type:'start_session',mime_type:'audio/wav'}))
+ ws.onclose=()=>stop('Disconnected · check FastAPI and allowed origin')
+ ws.onmessage=e=>{
+ if(closed)return
+ const m=JSON.parse(e.data);log(m.type)
+ if(m.type==='session_ready'){mode=m.mode;ready=true;status('Listening');return}
+ if(m.type==='interrupted'){cutoff=Math.max(cutoff,m.turn_id||0);waitingAck=Math.max(0,waitingAck-1);return}
+ if(waitingAck||recording||(m.turn_id&&m.turn_id<=cutoff))return
+ if(m.type==='error'){silence();busy=false;status(m.message+' · listening');return}
+ if(m.type.startsWith('transcript_'))el('heard').textContent=m.text
+ if(m.type==='assistant_text')el('answer').textContent=(el('answer').textContent==='—'?'':el('answer').textContent)+m.text
+ if(m.type==='assistant_audio')play(m.audio)
+ if(m.type==='assistant_done'){done=true;idle()}
+ }
+ }catch(e){stop(e.message)}
+}
+window.onpagehide=()=>active?.()
+</script></html>

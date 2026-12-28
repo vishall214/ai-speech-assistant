@@ -41,6 +41,8 @@ async def voice(ws: WebSocket):
     await ws.accept()
     audio = asyncio.Queue(maxsize=100)
     lock = asyncio.Lock()
+    ready = False
+    mime = "audio/webm"
     listener = reply = None
     packet = {"type": "websocket.disconnect"}
     turn = 0
@@ -63,6 +65,11 @@ async def voice(ws: WebSocket):
         async def emit(kind, **data):
             await send(kind, token, **data)
         try:
+            if isinstance(text, bytes):
+                text = await asyncio.to_thread(pipeline.transcribe_audio, text, mime)
+                if not text.strip():
+                    raise ValueError("Empty transcript")
+                await emit("transcript_final", text=text)
             await pipeline.respond(text, emit, ended)
         except Exception:
             await emit("error", message="Response generation failed")
@@ -99,7 +106,9 @@ async def voice(ws: WebSocket):
                 break
             frame = packet.get("bytes")
             if frame is not None:
-                if listener and not listener.done() and 0 < len(frame) <= 65536 and not audio.full():
+                if ready and pipeline.mode == "team" and 0 < len(frame) <= 8 * 1024 * 1024:
+                    start(frame, perf_counter())
+                elif listener and not listener.done() and 0 < len(frame) <= 65536 and not audio.full():
                     audio.put_nowait(frame)
                 else:
                     await send("error", message="Audio rejected. Check session and frame size.")
@@ -111,10 +120,16 @@ async def voice(ws: WebSocket):
             kind = msg.get("type") if isinstance(msg, dict) else None
             if kind == "stop_session":
                 break
-            if kind == "start_session" and listener is None:
-                listener = asyncio.create_task(listen())
+            if kind == "start_session" and not ready:
+                mime = msg.get("mime_type", "audio/webm")
+                if mime not in ("audio/webm", "audio/wav"):
+                    await send("error", message="Choose audio/webm or audio/wav")
+                    continue
+                ready = True
+                if pipeline.mode == "demo":
+                    listener = asyncio.create_task(listen())
                 await send("session_ready", mode=pipeline.mode)
-            elif not listener:
+            elif not ready:
                 await send("error", message="Send start_session first")
             elif kind == "interrupt":
                 old = turn

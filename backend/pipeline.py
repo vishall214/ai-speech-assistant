@@ -1,6 +1,8 @@
 import asyncio
 import base64
 import inspect
+import io
+import wave
 import logging
 import os
 import sys
@@ -10,9 +12,23 @@ from time import perf_counter
 mode = os.getenv("AI_MODE") or "demo"
 if mode == "team":
     sys.path.append(str(Path(__file__).resolve().parents[1] / "ai-layer"))
-    from stt import transcribe
-    from llm import generate_response
-    from tts import generate_speech
+    from stt import transcribe_audio
+    from llm import generate_response as answer_sync
+    from tts import generate_speech as speech_sync
+
+    async def generate_response(text):
+        return await asyncio.to_thread(answer_sync, text)
+
+    async def generate_speech(text):
+        pcm = await asyncio.to_thread(speech_sync, text)
+        if not pcm or len(pcm) % 2:
+            raise ValueError("Invalid PCM")
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setparams((1, 2, 24000, 0, "NONE", ""))
+            wav.writeframes(pcm)
+        return buf.getvalue()
+
 elif mode == "demo":
     from demo import transcribe, generate_response, generate_speech
 else:

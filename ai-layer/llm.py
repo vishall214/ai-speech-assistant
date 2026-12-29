@@ -1,4 +1,5 @@
 import os
+import usage
 from anthropic import Anthropic, AsyncAnthropic
 from settings import required
 
@@ -29,7 +30,10 @@ def generate_response(user_text, history=()):
 
 
 async def stream_response(text, history):
+    usage.last.set(None)
     async with stream_client.messages.stream(**request(text, history)) as stream:
         async for token in stream.text_stream:
             if token:
                 yield token
+        if hasattr(stream, "get_final_message"):
+            usage.record((await stream.get_final_message()).usage)

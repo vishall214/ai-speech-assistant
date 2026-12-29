@@ -1,11 +1,24 @@
 import base64, io, wave
 import os
-from settings import gemini, types
+from settings import gemini
 
-client = gemini()
+
+class _LazyClient:
+    def __init__(self):
+        self._client = None
+
+    def __getattr__(self, name):
+        if self._client is None:
+            self._client = gemini()
+        return getattr(self._client, name)
+
+
+client = _LazyClient()
 
 
 def request(text):
+    from google.genai import types
+
     if not text.strip():
         raise ValueError("Empty answer")
     return dict(

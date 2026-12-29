@@ -11,11 +11,17 @@ from time import perf_counter
 
 log = logging.getLogger("uvicorn.error")
 mode = (os.getenv("AI_MODE") or "demo").strip()
+router = None
 if mode == "team":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai-layer"))
-    from stt import recognize
+    from local_speech import Router
+    import usage
+
+    router = Router()
+    recognize = router.recognize
     from llm import stream_response
-    from tts import stream_speech
+
+    stream_speech = router.speak
 elif mode == "demo":
     from demo import recognize, stream_response, stream_speech
 else:
@@ -54,10 +60,25 @@ async def chat(text, history=()):
         return answer
 
 
+async def timed_speech(text):
+    from contextlib import aclosing
+
+    async with aclosing(stream_speech(text)) as it:
+        async with asyncio.timeout(
+            float(os.getenv("TTS_FIRST_AUDIO_TIMEOUT_MS", "8000")) / 1000
+        ):
+            first = await anext(it, None)
+        if first is not None:
+            yield first
+            async for part in it:
+                yield part
+
+
 async def respond(text, history, emit, start, metrics):
     """Overlap model generation and synthesis. One ordered audio worker per turn."""
     queue = asyncio.Queue()
     llm_start = perf_counter()
+    billing = {}
 
     async def produce():
         pending = ""
@@ -80,12 +101,14 @@ async def respond(text, history, emit, start, metrics):
                         pending = pending[cut:]
             if pending.strip():
                 queue.put_nowait(pending)
+            if router and usage.last.get():
+                billing.update(usage.last.get())
             metrics["llm_ms"] = elapsed(llm_start)
             if "first_token_ms" not in metrics:
                 raise ValueError("Empty answer")
         except Exception as exc:
             failure("LLM", exc)
-            queue.put_nowait(("error", exc))
+            queue.put_nowait(False)
         finally:
             queue.put_nowait(None)
 
@@ -94,17 +117,11 @@ async def respond(text, history, emit, start, metrics):
     count = 0
     try:
         while (sentence := await queue.get()) is not None:
-            if isinstance(sentence, tuple) and sentence[0] == "error":
-                exc = sentence[1]
-                code = getattr(exc, "code", None) or "LLM_FAILED"
-                await emit(
-                    "error",
-                    code=code,
-                    message="Answer generation failed. Please retry.",
-                    recoverable=True,
-                )
+            if sentence is False:
+                await emit("error", message="Answer generation failed. Please retry.")
                 return
             count += 1
+            metrics.setdefault("first_phrase_ms", elapsed(llm_start))
             await emit("assistant_text", text=sentence, segment=count)
             if muted:
                 await emit("text_only", text=sentence, segment=count)
@@ -112,15 +129,19 @@ async def respond(text, history, emit, start, metrics):
             began = perf_counter()
             first = True
             try:
-                async with asyncio.timeout(25):
-                    async for pcm in stream_speech(sentence):
+                async with asyncio.timeout(
+                    float(os.getenv("TTS_TOTAL_TIMEOUT_MS", "25000")) / 1000
+                ):
+                    async for data in timed_speech(sentence):
+                        pcm, rate = data if isinstance(data, tuple) else (data, 24000)
                         if not pcm:
                             continue
-                        audio = base64.b64encode(wav(pcm, 24000)).decode()
+                        audio = base64.b64encode(wav(pcm, rate)).decode()
                         metrics.setdefault("tts_first_ms", elapsed(began))
                         metrics.setdefault("first_audio_ms", elapsed(start))
                         await emit(
                             "assistant_audio",
+                            provider=router.last_tts.get() if router else "demo",
                             audio=audio,
                             mime_type="audio/wav",
                             segment=count,
@@ -139,7 +160,7 @@ async def respond(text, history, emit, start, metrics):
             return
         metrics["total_ms"] = elapsed(start)
         log.info("mode=%s timings=%s", mode, metrics)
-        await emit("assistant_done", metrics=metrics)
+        await emit("assistant_done", metrics=metrics, usage=billing)
     finally:
         producer.cancel()
         await asyncio.gather(producer, return_exceptions=True)

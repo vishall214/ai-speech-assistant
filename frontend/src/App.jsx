@@ -1,3 +1,4 @@
+import { ProviderPanel } from './ProviderPanel'
 import { useEffect, useRef, useState } from 'react'
 import {
   AudioLines,
@@ -40,17 +41,19 @@ export default function App() {
     talking = s.phase === 'Speaking',
     hearing = s.phase === 'Hearing'
   const ready = s.connection === 'Connected'
-  const label = hearing
-    ? 'Listening…'
-    : waiting
-      ? 'Preparing reply…'
-      : talking
-        ? 'Speaking'
-        : s.mic
-          ? 'Listening'
-          : ready
-            ? 'Ready to talk'
-            : 'Text chat'
+  const label = s.calibrating
+    ? 'Calibrating microphone…'
+    : hearing
+      ? 'Listening…'
+      : waiting
+        ? 'Preparing reply…'
+        : talking
+          ? 'Speaking'
+          : s.mic
+            ? 'Listening'
+            : ready
+              ? 'Ready to talk'
+              : 'Text chat'
   const stats = [
     ['Transcription', 'stt_ms'],
     ['First token', 'first_token_ms'],
@@ -157,6 +160,7 @@ export default function App() {
               playback. Demo uses a tone.
             </small>
           </details>
+          <ProviderPanel s={s} bot={bot} />
         </aside>
         <article>
           <div className="title">

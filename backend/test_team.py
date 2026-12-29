@@ -6,6 +6,8 @@ from types import SimpleNamespace as Obj
 
 os.environ.update(
     AI_MODE="team",
+    STT_PROVIDER="gemini",
+    TTS_PROVIDER="gemini",
     GEMINI_API_KEY="offline",
     ANTHROPIC_API_KEY="offline",
     LIVE_STT="off",
@@ -34,7 +36,9 @@ class Stream:
 async def speech(**kwargs):
     async def packets():
         for _ in range(2):
-            part = Obj(type="audio", data=base64.b64encode(bytes(4800)).decode())
+            part = Obj(
+                type="audio", data=base64.b64encode((b"\x00\x08" * 2400)).decode()
+            )
             yield Obj(event_type="step.delta", delta=part)
 
     return packets()
@@ -66,14 +70,14 @@ with (
         for i in range(2):
             if i:
                 ws.send_json(dict(type="audio_start", request_id=2))
-                ws.send_bytes(bytes(2400))
-                ws.send_bytes(bytes(2400))
+                ws.send_bytes((b"\x00\x08" * 1200))
+                ws.send_bytes((b"\x00\x08" * 1200))
                 ws.send_json(dict(type="audio_end"))
             else:
-                ws.send_bytes(wav(bytes(4800), 16000))
+                ws.send_bytes(wav((b"\x00\x08" * 2400), 16000))
             assert event("transcript_final")["text"] == "Question"
             assert recognize.call_args.kwargs["contents"][0].inline_data.data == wav(
-                bytes(4800), 16000
+                (b"\x00\x08" * 2400), 16000
             )
             for n in [1, 2]:
                 text = event("assistant_text")
@@ -83,7 +87,7 @@ with (
                     assert d["caption"] == ("" if j else text["text"])
                     with wave.open(io.BytesIO(base64.b64decode(d["audio"]))) as f:
                         assert f.getparams()[:3] == (1, 2, 24000)
-                        assert f.readframes(2400) == bytes(4800)
+                        assert f.readframes(2400) == (b"\x00\x08" * 2400)
             assert "tts_first_ms" in event("assistant_done")["metrics"]
             assert len(ask.call_args.kwargs["messages"]) == 1 + i * 2
         ws.send_json(dict(type="stop_session"))

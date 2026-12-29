@@ -5,7 +5,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Literal
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Response, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
@@ -13,8 +13,25 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 load_dotenv(Path(__file__).with_name(".env"))
 import pipeline as ai
 import live
+from contextlib import asynccontextmanager
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app):
+    if ai.router:
+        await ai.router.startup()
+    try:
+        yield
+    finally:
+        if ai.router:
+            ai.router.close()
+
+
+def providers():
+    return ai.router.status() if ai.router else dict(stt="demo", tts="demo")
+
+
+app = FastAPI(lifespan=lifespan)
 origin = os.getenv("FRONTEND_ORIGIN") or "http://localhost:5173"
 origins = [
     item.strip()
@@ -33,7 +50,12 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
-use_live = ai.mode == "team" and os.getenv("LIVE_STT") == "deepgram"
+use_live = (
+    ai.mode == "team"
+    and ai.router
+    and ai.router.stt == "gemini"
+    and os.getenv("LIVE_STT") == "deepgram"
+)
 if use_live and not os.getenv("DEEPGRAM_API_KEY"):
     raise ValueError("LIVE_STT=deepgram requires DEEPGRAM_API_KEY")
 
@@ -48,9 +70,10 @@ class Chat(BaseModel):
     history: list[Entry] = Field(default_factory=list, max_length=10)
 
 
+@app.get("/")
 @app.get("/health")
 async def health():
-    return dict(status="ok", mode=ai.mode, live_stt=use_live)
+    return dict(status="ok", mode=ai.mode, live_stt=use_live, providers=providers())
 
 
 @app.get("/")
@@ -59,11 +82,14 @@ async def root():
 
 
 @app.post("/api/chat", response_class=PlainTextResponse)
-async def chat(body: Chat):
+async def chat(body: Chat, response: Response):
     try:
-        return await ai.chat(
+        answer = await ai.chat(
             body.message.strip(), [item.model_dump() for item in body.history]
         )
+        if ai.router and ai.usage.last.get():
+            response.headers["X-Relay-Usage"] = json.dumps(ai.usage.last.get())
+        return answer
     except Exception as exc:
         ai.failure("HTTP chat", exc)
         raise HTTPException(502, "AI service unavailable") from None
@@ -140,7 +166,17 @@ class Turn:
                             recoverable=True,
                         )
                         return
-                    await self.send("transcript_final", text=value)
+                    await self.send(
+                        "transcript_final",
+                        text=value,
+                        provider=(
+                            "deepgram"
+                            if text
+                            else ai.router.last_stt.get()
+                            if ai.router
+                            else "demo"
+                        ),
+                    )
                 stage = "Response"
                 await ai.respond(value, self.history, emit, start, metrics)
         except Exception as exc:
@@ -225,7 +261,12 @@ async def voice(ws: WebSocket):
                         raise ValueError()
                     mime = msg.get("mime_type", "audio/webm")
                     await ws.send_json(
-                        dict(type="session_ready", mode=ai.mode, live_stt=use_live)
+                        dict(
+                            type="session_ready",
+                            mode=ai.mode,
+                            live_stt=use_live,
+                            providers=providers(),
+                        )
                     )
                 elif not mime:
                     await ws.send_json(

@@ -12,11 +12,10 @@ export class Session {
   player = new Player()
   number = 0
   micToken = 0
-  reconnectTimer = null
-  reconnectAttempt = 0
-  intentionalClose = false
   state = {
     connection: 'Connecting',
+    sensitivity: localStorage.getItem('relay-sensitivity') || 'Balanced',
+    sessionUsd: 0,
     phase: 'Ready',
     mode: '',
     rows: [],
@@ -32,6 +31,9 @@ export class Session {
     this.state = { ...this.state, ...changes }
     this.render(this.state)
   }
+  bill(cost) {
+    this.set({ cost, sessionUsd: this.state.sessionUsd + cost.usd })
+  }
   add(role, content) {
     this.set({
       rows: [...this.state.rows, { role, content, id: this.number }].slice(
@@ -45,31 +47,29 @@ export class Session {
       .map(({ role, content }) => ({ role, content: content.slice(0, 4000) }))
   }
   connect() {
-    if (
-      this.ws &&
-      (this.ws.readyState === WebSocket.OPEN ||
-        this.ws.readyState === WebSocket.CONNECTING)
-    )
-      return
-    clearTimeout(this.reconnectTimer)
-    this.reconnectTimer = null
-    this.intentionalClose = false
     this.disconnect()
-    this.number = 0
+    clearTimeout(this.retry)
     this.set({ connection: 'Connecting', mode: '', live: false, notice: '' })
     const ws = new WebSocket(voice)
     this.ws = ws
     ws.onopen = () => {
-      if (ws === this.ws) {
-        this.reconnectAttempt = 0
-        this.send('start_session', { mime_type: 'audio/wav' })
-      }
+      if (ws === this.ws) this.send('start_session', { mime_type: 'audio/wav' })
     }
     ws.onmessage = (e) => {
       if (ws === this.ws) this.receive(JSON.parse(e.data))
     }
     ws.onclose = () => {
       if (ws !== this.ws) return
+      const attempt = this.attempt || 0
+      if (attempt < 3) {
+        this.attempt = attempt + 1
+        this.retry = setTimeout(
+          () => {
+            if (this.ws === ws && this.state.phase === 'Ready') this.connect()
+          },
+          2500 * 2 ** attempt,
+        )
+      }
       this.stopMic(false)
       this.cancel(false)
       this.set({
@@ -78,16 +78,11 @@ export class Session {
         live: false,
         notice: 'Voice disconnected. You can still try text chat.',
       })
-      if (!this.intentionalClose) {
-        const delay = Math.min(10000, 750 * 2 ** this.reconnectAttempt++)
-        this.reconnectTimer = setTimeout(() => this.connect(), delay)
-      }
     }
   }
   disconnect() {
-    this.intentionalClose = true
-    clearTimeout(this.reconnectTimer)
-    this.reconnectTimer = null
+    clearTimeout(this.retry)
+    clearTimeout(this.stable)
     this.stopMic(false)
     this.cancel(false)
     const ws = this.ws
@@ -151,6 +146,8 @@ export class Session {
         body: JSON.stringify({ message: text.trim(), history }),
       })
       if (!r.ok) throw Error()
+      const usage = r.headers.get('X-Relay-Usage')
+      if (usage) this.bill(JSON.parse(usage))
       const answer = await r.text()
       if (id === this.number) this.add('assistant', answer)
     } catch {
@@ -202,9 +199,13 @@ export class Session {
   }
   receive(p) {
     if (p.type === 'session_ready') {
+      this.stable = setTimeout(() => {
+        if (this.ws?.readyState === 1) this.attempt = 0
+      }, 15000)
       this.set({
         connection: 'Connected',
         mode: p.mode,
+        providers: p.providers,
         live: p.live_stt,
         notice: '',
       })
@@ -215,6 +216,9 @@ export class Session {
       (p.request_id != null && p.request_id !== this.number)
     )
       return
+    if (p.type === 'transcript_final') this.set({ lastStt: p.provider })
+    if (p.type === 'assistant_audio') this.set({ lastTts: p.provider })
+    if (p.usage?.input != null) this.bill(p.usage)
     if (p.metrics)
       this.set({ metrics: { ...this.state.metrics, ...p.metrics } })
     switch (p.type) {
@@ -269,7 +273,7 @@ export class Session {
     this.micToken++
     this.mic?.stop(flush)
     this.mic = null
-    this.set({ mic: false, opening: false })
+    this.set({ mic: false, opening: false, calibrating: false })
   }
   async toggle() {
     if (this.mic) {
@@ -282,8 +286,11 @@ export class Session {
       const unlocked = this.player.unlock()
       await unlocked
       const mic = await capture({
+        calibrate: (value) => {
+          if (token === this.micToken) this.set({ calibrating: value })
+        },
+        sensitivity: () => this.state.sensitivity,
         playing: () => this.player.busy,
-        sensitivity: Number(import.meta.env.VITE_MIC_SENSITIVITY || 1),
         lost: () => this.stopMic(),
         start: () => {
           if (token !== this.micToken) return
@@ -292,11 +299,7 @@ export class Session {
           this.set({ phase: 'Hearing' })
         },
         chunk: (pcm) => {
-          if (
-            token === this.micToken &&
-            this.ws?.readyState === 1 &&
-            this.ws.bufferedAmount < 1024 * 1024
-          )
+          if (token === this.micToken && this.ws?.readyState === 1)
             this.ws.send(pcm)
         },
         end: (silence) => {
@@ -316,6 +319,7 @@ export class Session {
       if (token === this.micToken)
         this.set({
           opening: false,
+          calibrating: false,
           notice:
             'Microphone unavailable. Allow access on localhost or HTTPS, or type below.',
         })

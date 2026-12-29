@@ -1,15 +1,18 @@
 import base64
 import json
+import os
 import urllib.request
 from websockets.sync.client import connect
 
-url = "http://127.0.0.1:8000"
+port = os.getenv("RELAY_BACKEND_PORT", "8000")
+origin = os.getenv("RELAY_FRONTEND_ORIGIN", "http://localhost:5173")
+url = f"http://127.0.0.1:{port}"
 assert json.load(urllib.request.urlopen(url + "/health"))["mode"] == "demo"
 request = urllib.request.Request(
     url + "/api/chat", b'{"message":"Hi"}', {"Content-Type": "application/json"}
 )
 assert urllib.request.urlopen(request).read() == b"Demo reply to Hi"
-with connect("ws://127.0.0.1:8000/ws/voice", origin="http://localhost:5173") as ws:
+with connect(f"ws://127.0.0.1:{port}/ws/voice", origin=origin) as ws:
 
     def event(kind, **data):
         ws.send(json.dumps(dict(type=kind, **data)))

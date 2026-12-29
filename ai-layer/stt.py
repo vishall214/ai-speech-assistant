@@ -2,12 +2,24 @@ import asyncio
 import os
 import random
 import time
-from settings import gemini, types
+from settings import gemini
 
-client = gemini()
 semaphore = asyncio.Semaphore(int(os.getenv("STT_CONCURRENT_REQUESTS") or "2"))
 cooldown_until = 0.0
 rate_limit_failures = 0
+
+
+class _LazyClient:
+    def __init__(self):
+        self._client = None
+
+    def __getattr__(self, name):
+        if self._client is None:
+            self._client = gemini()
+        return getattr(self._client, name)
+
+
+client = _LazyClient()
 
 
 class STTError(Exception):
@@ -156,6 +168,8 @@ async def recognize(audio, mime, latency_budget=1.5):
 
 
 def request(audio, mime):
+    from google.genai import types
+
     if not audio:
         raise ValueError("Empty recording")
     return dict(

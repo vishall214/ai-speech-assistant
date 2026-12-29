@@ -3,8 +3,6 @@
 import os
 from pathlib import Path
 from dotenv import dotenv_values
-from google import genai
-from google.genai import types
 
 root = Path(__file__).resolve().parents[1]
 for file in (root / "backend" / ".env", root / "ai-layer" / ".env"):
@@ -21,6 +19,9 @@ def required(name):
 
 
 def gemini():
+    from google import genai
+    from google.genai import types
+
     retry_options = types.HttpRetryOptions(
         attempts=1,
         initial_delay=0.0,

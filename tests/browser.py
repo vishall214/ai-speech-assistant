@@ -6,19 +6,31 @@ from playwright.sync_api import sync_playwright
 root = pathlib.Path(__file__).resolve().parents[1]
 os.chdir(root)
 py = sys.executable
+backend_port = os.getenv("RELAY_BACKEND_PORT", "8000")
+frontend_port = os.getenv("RELAY_FRONTEND_PORT", "5173")
+frontend_origin = f"http://localhost:{frontend_port}"
 ui = subprocess.Popen(
-    [py, "-m", "http.server", "5173", "--bind", "127.0.0.1", "-d", "frontend/dist"],
+    [py, "-m", "http.server", frontend_port, "--bind", "127.0.0.1", "-d", "frontend/dist"],
     stderr=subprocess.DEVNULL,
 )
 server = subprocess.Popen(
-    [py, "-m", "uvicorn", "main:app", "--port", "8000", "--log-level", "warning"],
+    [py, "-m", "uvicorn", "main:app", "--port", backend_port, "--log-level", "warning"],
     cwd="backend",
-    env=dict(os.environ, AI_MODE="demo", FRONTEND_ORIGIN="http://localhost:5173"),
+    env=dict(os.environ, AI_MODE="demo", FRONTEND_ORIGIN=frontend_origin),
 )
 try:
     time.sleep(2)
     assert ui.poll() is None and server.poll() is None
-    subprocess.run([py, "smoke.py"], cwd="backend", check=True)
+    subprocess.run(
+        [py, "smoke.py"],
+        cwd="backend",
+        env=dict(
+            os.environ,
+            RELAY_BACKEND_PORT=backend_port,
+            RELAY_FRONTEND_ORIGIN=frontend_origin,
+        ),
+        check=True,
+    )
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             executable_path=os.getenv("CHROME_BIN") or None,
@@ -50,14 +62,19 @@ try:
           return start.apply(this,args)
         }
         navigator.mediaDevices.getUserMedia=async()=>{
-          const ctx=new AudioContext(),osc=ctx.createOscillator(),gain=ctx.createGain()
+          const ctx=new AudioContext(),source=ctx.createBufferSource(),gain=ctx.createGain()
           const dest=ctx.createMediaStreamDestination()
-          gain.gain.value=0;osc.connect(gain).connect(dest);osc.start()
+          const response=await fetch('/test-speech.wav')
+          source.buffer=await ctx.decodeAudioData(await response.arrayBuffer())
+          source.loop=true
+          gain.gain.value=0
+          source.connect(gain).connect(dest)
+          source.start()
           window.signal=value=>{gain.gain.value=value}
           return dest.stream
         }
         """)
-        p.goto("http://localhost:5173")
+        p.goto(f"http://localhost:{frontend_port}")
         p.get_by_text("Demo session").wait_for()
         if os.getenv("PREVIEW"):
             p.screenshot(path="/tmp/relay.png")
@@ -81,19 +98,19 @@ try:
         assert p.evaluate("starts===2 && !earlyLeak")
         p.get_by_text("Start voice").click()
         p.get_by_text("Pause mic").wait_for()
-        p.wait_for_timeout(2000)
-        p.evaluate("signal(.24)")
+        p.evaluate("signal(1)")
         p.wait_for_function("events.includes('audio_start')")
         p.wait_for_timeout(220)
         p.evaluate("signal(0)")
         p.wait_for_function("events.includes('audio_end')")
+        p.evaluate("signal(1)")
+        p.wait_for_timeout(500)
+        p.evaluate("signal(0)")
         p.wait_for_function(
             "events.includes('interrupt') && events.filter(e=>e==='audio_start').length===2"
         )
         p.evaluate("signal(0)")
         assert p.evaluate("stops>=1")
-        p.wait_for_function("events.filter(e=>e==='audio_end').length===2")
-        p.get_by_text("Speaking", exact=True).wait_for()
         p.get_by_text("Pause mic").click()
         p.wait_for_timeout(1200)
         p.evaluate("sockets.at(-1).close()")

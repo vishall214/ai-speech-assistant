@@ -16,10 +16,10 @@ export function detector(events) {
     Math.round((events.calibrationMs || 1800) / frameMs),
   )
   function finish() {
-    if (active) events.end(silent * 20)
-    active = false
+    if (active) events.end(silent)
     silent = hits = frames = 0
     lead.length = 0
+    active = false
   }
   function feed(pcm) {
     if (!calibrationStarted) {
@@ -242,10 +242,10 @@ export async function capture(events) {
     return { stop }
   } catch (e) {
     stop(false)
-    throw e
+    throw err
   }
+  return { stop, calibrate }
 }
-
 // Schedule each short WAV on one clock. Reveal its caption at the output boundary.
 export class Player {
   sources = new Set()

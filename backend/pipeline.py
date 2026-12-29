@@ -167,8 +167,11 @@ async def respond(text, history, emit, start, metrics):
             began = perf_counter()
             first = True
             try:
-                async with asyncio.timeout(25):
-                    async for pcm in stream_speech(sentence):
+                async with asyncio.timeout(
+                    float(os.getenv("TTS_TOTAL_TIMEOUT_MS", "25000")) / 1000
+                ):
+                    async for data in timed_speech(sentence):
+                        pcm, rate = data if isinstance(data, tuple) else (data, 24000)
                         if not pcm:
                             continue
                         audio = base64.b64encode(wav(pcm, rate)).decode()

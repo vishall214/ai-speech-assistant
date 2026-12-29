@@ -21,9 +21,17 @@ def required(name):
 
 
 def gemini():
+    retry_options = types.HttpRetryOptions(
+        attempts=1,
+        initial_delay=0.0,
+        max_delay=0.0,
+        exp_base=1,
+    )
     return genai.Client(
         api_key=required("GEMINI_API_KEY"),
         http_options=types.HttpOptions(
-            api_version=os.getenv("GOOGLE_GENAI_API_VERSION") or "v1beta", timeout=30000
+            api_version=os.getenv("GOOGLE_GENAI_API_VERSION") or "v1beta",
+            timeout=30000,
+            retry_options=retry_options,
         ),
     )

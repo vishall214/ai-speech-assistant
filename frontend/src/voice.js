@@ -16,7 +16,10 @@ export function detector(events) {
     let sum = 0
     for (const s of pcm) sum += (s / 32768) ** 2
     const rms = Math.sqrt(sum / pcm.length)
-    const threshold = Math.max(events.playing() ? 0.035 : 0.012, noise * 3.2)
+    const sensitivity = Math.max(0.5, Math.min(2, events.sensitivity || 1))
+    const startFloor = events.playing() ? 0.035 : 0.012
+    const threshold =
+      Math.max(startFloor, noise * 3.2) / sensitivity
     const voiced = rms > threshold
     if (!active) {
       lead.push(pcm)
@@ -31,8 +34,9 @@ export function detector(events) {
       return
     }
     events.chunk(pcm)
-    silent = rms > Math.max(0.007, noise * 2) ? 0 : silent + 1
-    if (++frames >= 2950 || silent >= 23) finish()
+    const endThreshold = Math.max(0.007, noise * 2) / sensitivity
+    silent = rms > endThreshold ? 0 : silent + 1
+    if (++frames >= 2950 || (frames >= 10 && silent >= 15)) finish()
   }
   return { feed, finish }
 }

@@ -85,7 +85,7 @@ async def respond(text, history, emit, start, metrics):
                 raise ValueError("Empty answer")
         except Exception as exc:
             failure("LLM", exc)
-            queue.put_nowait(False)
+            queue.put_nowait(("error", exc))
         finally:
             queue.put_nowait(None)
 
@@ -94,8 +94,15 @@ async def respond(text, history, emit, start, metrics):
     count = 0
     try:
         while (sentence := await queue.get()) is not None:
-            if sentence is False:
-                await emit("error", message="Answer generation failed. Please retry.")
+            if isinstance(sentence, tuple) and sentence[0] == "error":
+                exc = sentence[1]
+                code = getattr(exc, "code", None) or "LLM_FAILED"
+                await emit(
+                    "error",
+                    code=code,
+                    message="Answer generation failed. Please retry.",
+                    recoverable=True,
+                )
                 return
             count += 1
             await emit("assistant_text", text=sentence, segment=count)

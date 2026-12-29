@@ -16,8 +16,16 @@ import live
 
 app = FastAPI()
 origin = os.getenv("FRONTEND_ORIGIN") or "http://localhost:5173"
-origins = [origin]
+origins = [
+    item.strip()
+    for item in origin.split(",")
+    if item.strip()
+]
 if origin == "http://localhost:5173":
+    origins.append("http://127.0.0.1:5173")
+if "http://localhost:5173" not in origins:
+    origins.append("http://localhost:5173")
+if "http://127.0.0.1:5173" not in origins:
     origins.append("http://127.0.0.1:5173")
 app.add_middleware(
     CORSMiddleware,
@@ -43,6 +51,11 @@ class Chat(BaseModel):
 @app.get("/health")
 async def health():
     return dict(status="ok", mode=ai.mode, live_stt=use_live)
+
+
+@app.get("/")
+async def root():
+    return dict(status="ok", service="Relay", mode=ai.mode)
 
 
 @app.post("/api/chat", response_class=PlainTextResponse)
@@ -121,7 +134,10 @@ class Turn:
                     metrics["stt_ms"] = ai.elapsed(start)
                     if not value.strip():
                         await self.send(
-                            "error", message="No speech detected. Please try again."
+                            "error",
+                            code="EMPTY_TRANSCRIPT",
+                            message="No speech detected.",
+                            recoverable=True,
                         )
                         return
                     await self.send("transcript_final", text=value)
@@ -129,14 +145,31 @@ class Turn:
                 await ai.respond(value, self.history, emit, start, metrics)
         except Exception as exc:
             ai.failure(stage, exc)
+            code = getattr(exc, "code", None)
+            if stage == "STT" and not code:
+                code = "STT_FAILED"
+            elif stage == "Response" and not code:
+                code = "LLM_FAILED"
             await self.send(
-                "error", message=stage + " failed. Please retry or type your question."
+                "error",
+                code=code,
+                message=(
+                    getattr(exc, "message", None)
+                    if isinstance(getattr(exc, "message", None), str)
+                    and getattr(exc, "code", None)
+                    else stage + " failed. Please retry or type your question."
+                ),
+                retry_after_seconds=getattr(exc, "retry_after", None),
+                recoverable=getattr(exc, "recoverable", True),
             )
 
 
 @app.websocket("/ws/voice")
 async def voice(ws: WebSocket):
     if ws.headers.get("origin") not in [None, *origins]:
+        ai.log.warning(
+            "Rejected WebSocket origin for /ws/voice"
+        )
         return await ws.close(code=1008)
     await ws.accept()
     current = None

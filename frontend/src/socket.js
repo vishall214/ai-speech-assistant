@@ -12,6 +12,9 @@ export class Session {
   player = new Player()
   number = 0
   micToken = 0
+  reconnectTimer = null
+  reconnectAttempt = 0
+  intentionalClose = false
   state = {
     connection: 'Connecting',
     phase: 'Ready',
@@ -42,12 +45,25 @@ export class Session {
       .map(({ role, content }) => ({ role, content: content.slice(0, 4000) }))
   }
   connect() {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN ||
+        this.ws.readyState === WebSocket.CONNECTING)
+    )
+      return
+    clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = null
+    this.intentionalClose = false
     this.disconnect()
+    this.number = 0
     this.set({ connection: 'Connecting', mode: '', live: false, notice: '' })
     const ws = new WebSocket(voice)
     this.ws = ws
     ws.onopen = () => {
-      if (ws === this.ws) this.send('start_session', { mime_type: 'audio/wav' })
+      if (ws === this.ws) {
+        this.reconnectAttempt = 0
+        this.send('start_session', { mime_type: 'audio/wav' })
+      }
     }
     ws.onmessage = (e) => {
       if (ws === this.ws) this.receive(JSON.parse(e.data))
@@ -62,9 +78,16 @@ export class Session {
         live: false,
         notice: 'Voice disconnected. You can still try text chat.',
       })
+      if (!this.intentionalClose) {
+        const delay = Math.min(10000, 750 * 2 ** this.reconnectAttempt++)
+        this.reconnectTimer = setTimeout(() => this.connect(), delay)
+      }
     }
   }
   disconnect() {
+    this.intentionalClose = true
+    clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = null
     this.stopMic(false)
     this.cancel(false)
     const ws = this.ws
@@ -229,7 +252,16 @@ export class Session {
         break
       case 'error':
         this.cancel()
-        this.set({ notice: p.message })
+        this.set({
+          notice:
+            p.code === 'STT_RATE_LIMIT'
+              ? 'Voice recognition is temporarily unavailable. Try text chat or wait and retry.'
+              : p.code === 'STT_QUOTA_EXHAUSTED'
+                ? 'Voice recognition quota is exhausted. Use text chat.'
+                : p.code === 'STT_AUTH_FAILED'
+                  ? 'Voice recognition is not configured. Use text chat.'
+                  : p.message || 'Request failed. Please retry.',
+        })
         break
     }
   }
@@ -251,6 +283,7 @@ export class Session {
       await unlocked
       const mic = await capture({
         playing: () => this.player.busy,
+        sensitivity: Number(import.meta.env.VITE_MIC_SENSITIVITY || 1),
         lost: () => this.stopMic(),
         start: () => {
           if (token !== this.micToken) return
@@ -259,7 +292,11 @@ export class Session {
           this.set({ phase: 'Hearing' })
         },
         chunk: (pcm) => {
-          if (token === this.micToken && this.ws?.readyState === 1)
+          if (
+            token === this.micToken &&
+            this.ws?.readyState === 1 &&
+            this.ws.bufferedAmount < 1024 * 1024
+          )
             this.ws.send(pcm)
         },
         end: (silence) => {

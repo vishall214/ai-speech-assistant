@@ -1,0 +1,137 @@
+:root {
+  font-family: "Segoe UI", Arial, sans-serif;
+  color: #1d1d1b;
+  background: #f2f1ed;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background:
+    linear-gradient(rgba(29, 29, 27, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(29, 29, 27, 0.035) 1px, transparent 1px),
+    #f2f1ed;
+  background-size: 32px 32px;
+}
+
+button, input { font: inherit; }
+button { cursor: pointer; }
+
+.shell {
+  width: min(1440px, calc(100% - 48px));
+  height: calc(100vh - 48px);
+  min-height: 640px;
+  margin: 24px auto;
+  background: #fafaf8;
+  border: 1px solid rgba(29, 29, 27, 0.12);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 16px 48px rgba(29, 29, 27, 0.08);
+}
+
+.topbar {
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  border-bottom: 1px solid rgba(29, 29, 27, 0.10);
+}
+
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+.brand-mark {
+  width: 32px; height: 32px; border: 1px solid #4b675f; border-radius: 8px;
+  display: grid; place-items: center; background: #e8ede8;
+}
+.brand-mark span {
+  width: 12px; height: 12px; border-radius: 50%;
+  background: #55756b; box-shadow: 0 0 0 4px #cbd8d2;
+}
+
+.connection { display: flex; align-items: center; gap: 8px; color: #6b6b65; font-size: 13px; }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: #a09f98; }
+.status-dot.live { background: #55756b; box-shadow: 0 0 0 3px #dce5df; }
+
+.workspace { height: calc(100% - 72px); display: grid; grid-template-columns: 280px minmax(0, 1fr); }
+.conversation-list { border-right: 1px solid rgba(29, 29, 27, 0.10); min-width: 0; display: flex; flex-direction: column; }
+.panel-heading {
+  height: 52px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 20px; border-bottom: 1px solid rgba(29, 29, 27, 0.08);
+  font-size: 13px; font-weight: 600;
+}
+.turn-count { color: #898982; font-size: 12px; font-weight: 400; }
+.conversation { flex: 1; overflow-y: auto; padding: 16px; }
+
+.empty-state { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #8a8982; text-align: center; }
+.empty-state p { margin: 16px 0 4px; color: #4c4c47; font-size: 14px; }
+.empty-state span { font-size: 12px; }
+.empty-wave { height: 48px; display: flex; align-items: center; gap: 5px; }
+.empty-wave span { width: 3px; border-radius: 3px; background: #bac9c2; }
+
+.message { margin-bottom: 16px; }
+.message-role { display: block; margin-bottom: 6px; color: #898982; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+.message p { margin: 0; padding: 12px 14px; border-radius: 10px; background: #efefe9; line-height: 1.5; font-size: 14px; }
+.message.assistant p { background: #e7ede9; border-left: 2px solid #55756b; }
+
+.control-panel { min-width: 0; display: grid; grid-template-rows: 1fr 88px; }
+.voice-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; }
+.mic-ring {
+  width: 180px; height: 180px; border-radius: 50%; display: grid; place-items: center;
+  border: 1px solid #ccd3ce; background: #f1f3ef;
+  box-shadow: inset 0 0 0 14px #e6eae5;
+  transition: border-color 160ms, background-color 160ms;
+}
+.mic-ring.recording { border-color: #a55d4d; background: #f2e8e4; box-shadow: inset 0 0 0 14px #eadbd5; }
+.mic-button {
+  width: 96px; height: 96px; border: 0; border-radius: 50%; display: grid; place-items: center;
+  color: #f7f7f3; background: #55756b;
+  box-shadow: 0 8px 20px rgba(55, 82, 72, 0.18);
+  transition: transform 120ms, background-color 120ms;
+}
+.mic-button:active { transform: scale(0.97); }
+.mic-ring.recording .mic-button { background: #9a5b4b; box-shadow: 0 8px 20px rgba(154, 91, 75, 0.16); }
+.voice-status { min-height: 72px; margin-top: 20px; text-align: center; max-width: 520px; }
+.status-label { color: #77776f; font-size: 13px; }
+.status-label.active { color: #9a5b4b; }
+.partial-text { margin: 8px 0 0; color: #343430; font-size: 16px; }
+.interrupt-button {
+  position: absolute; bottom: 24px; display: flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 12px; border: 1px solid rgba(29,29,27,0.14); border-radius: 8px;
+  background: #fff; color: #55554f; font-size: 13px;
+}
+
+.composer { border-top: 1px solid rgba(29, 29, 27, 0.10); padding: 12px 20px 16px; }
+.composer label { display: block; margin-bottom: 6px; color: #77776f; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+.input-row { display: grid; grid-template-columns: 1fr 44px; gap: 8px; }
+.input-row input {
+  height: 44px; border: 1px solid rgba(29,29,27,0.14); border-radius: 8px;
+  background: #fff; color: #1d1d1b; padding: 0 14px; outline: none;
+}
+.input-row input:focus { border-color: #55756b; box-shadow: 0 0 0 3px #dce5df; }
+.input-row button {
+  border: 0; border-radius: 8px; background: #55756b; color: white; display: grid; place-items: center;
+}
+.input-row button:disabled { background: #d4d5cf; cursor: default; }
+
+@media (max-width: 760px) {
+  .shell { width: 100%; height: 100vh; min-height: 560px; margin: 0; border: 0; border-radius: 0; }
+  .topbar { height: 64px; padding: 0 16px; }
+  .brand h1 { font-size: 16px; }
+  .workspace { height: calc(100% - 64px); grid-template-columns: 1fr; grid-template-rows: 44% 56%; }
+  .conversation-list { border-right: 0; border-bottom: 1px solid rgba(29,29,27,0.10); min-height: 0; }
+  .conversation { padding: 12px; }
+  .panel-heading { height: 44px; }
+  .control-panel { grid-template-rows: 1fr 88px; }
+  .mic-ring { width: 132px; height: 132px; box-shadow: inset 0 0 0 10px #e6eae5; }
+  .mic-button { width: 76px; height: 76px; }
+  .voice-status { min-height: 48px; margin-top: 12px; }
+  .interrupt-button { bottom: 8px; }
+  .empty-state { padding-bottom: 8px; }
+  .connection { font-size: 11px; }
+}

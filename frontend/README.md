@@ -1,73 +1,40 @@
-# Real-Time Speech Conversation Bot — Frontend MVP
+# Speech Conversation frontend
 
-## 1. Requirements
-- Install Node.js (LTS) from https://nodejs.org/
-- Your FastAPI backend should be running.
-- Microphone access works on `localhost` or HTTPS.
+The project has one interface: this React app. The standalone prototypes in
+`voice-testing` have been retired.
 
-## 2. Start the React app
-Open this project folder in VS Code, then run in the terminal:
+## Run locally
 
-```bash
+Start the FastAPI backend from `backend`:
+
+```powershell
+..\.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
+```
+
+In another terminal:
+
+```powershell
+cd frontend
 npm install
-```
-
-Create a `.env` file by copying `.env.example`, then set the backend URLs:
-
-```env
-VITE_WS_URL=ws://localhost:8000/ws/voice
-VITE_TEXT_API_URL=http://localhost:8000/chat
-```
-
-Start the frontend:
-
-```bash
 npm run dev
 ```
 
-Open the local URL printed by Vite, usually `http://localhost:5173`.
+Open `http://localhost:5173`. The host matches the backend's configured
+`FRONTEND_ORIGIN` so its WebSocket origin check accepts the connection.
 
-## 3. IMPORTANT: agree the backend contract
-The assignment says event names and audio format must be agreed with backend/STT teams. This sample uses an **example contract only** so the UI code has a clear integration point. Do not assume it matches your actual backend.
+The optional `VITE_WS_URL` and `VITE_CHAT_URL` values in `.env` override the
+default local backend addresses. Keep provider credentials in the backend or
+AI-layer environment files; never add them to frontend configuration.
 
-Example frontend WebSocket JSON messages:
-- `{ "type": "start_session", "mimeType": "audio/webm;codecs=opus" }`
-- `{ "type": "audio", "audio": "<base64>", "mimeType": "audio/webm;codecs=opus" }`
-- `{ "type": "stop_session" }`
-- `{ "type": "interrupt" }`
+## Backend contract
 
-Example backend events:
-- `{ "type": "ready" }`
-- `{ "type": "partial_transcript", "text": "hello" }`
-- `{ "type": "final_transcript", "text": "hello bot" }`
-- `{ "type": "assistant_text", "text": "Hi there" }`
-- `{ "type": "assistant_audio", "audio": "<base64>", "mimeType": "audio/webm" }`
-- `{ "type": "response_finished" }`
-- `{ "type": "interrupted" }`
-- `{ "type": "error", "message": "..." }`
+- Voice WebSocket: `/ws/voice`
+- Start message: `{"type":"start_session","mime_type":"audio/webm"}`
+- Voice input: one complete WebM binary message per turn, up to 8 MiB
+- Text input: `{"type":"text_message","text":"..."}`
+- Interrupt: `{"type":"interrupt"}`
+- Text fallback: `POST /api/chat` with `{"message":"..."}`
+- Assistant audio: ordered base64 WAV messages
 
-Text endpoint example:
-- `POST /chat`
-- Request JSON: `{ "message": "Hello" }`
-- Response JSON: `{ "reply": "Hello! How can I help?" }`
-
-Update `src/App.jsx` to use your team's exact event names, payload fields, audio encoding/sample rate, and text endpoint response. The current example sends MediaRecorder WebM/Opus chunks as base64 JSON. If the backend expects PCM16/WAV or binary WebSocket frames, this audio sender must be changed accordingly.
-
-## 4. MVP notes
-- Start listening asks for microphone permission.
-- Stop listening ends microphone capture.
-- Interrupt stops local audio playback and sends an interrupt event.
-- Typed chat uses the HTTP endpoint.
-- Streaming audio is represented as one base64 audio event in this starter. If your backend streams multiple audio chunks, adapt the handler to queue/play chunks in order and clear that queue on interrupt.
-
-## 5. Test checklist
-- [ ] `npm run dev` starts.
-- [ ] Microphone permission prompt appears.
-- [ ] Backend receives audio in its agreed format.
-- [ ] Partial/final transcript events update the page.
-- [ ] Assistant text appears.
-- [ ] Assistant audio plays.
-- [ ] Interrupt stops playback and backend generation.
-- [ ] Typed message receives a backend response.
-
-The checklist cannot be confirmed until this project is run against your actual backend and its agreed API/WebSocket contract.
+The frontend queues speech output, clears playback on interruption or a new
+turn, and keeps text chat available if the voice socket is offline.

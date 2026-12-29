@@ -1,405 +1,242 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Mic, Send, Square, AudioLines, RotateCw, Wifi, WifiOff } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import {
+  AudioLines,
+  ArrowUp,
+  Mic,
+  MicOff,
+  RotateCw,
+  Square,
+  Trash2,
+  Activity,
+  Headphones,
+} from 'lucide-react'
+import { Session } from './socket'
 
-const WS_URL = import.meta.env.VITE_WS_URL || `ws://${window.location.hostname}:8000/ws/voice`
-const CHAT_URL = import.meta.env.VITE_CHAT_URL || `http://${window.location.hostname}:8000/api/chat`
-const MAX_AUDIO_BYTES = 8 * 1024 * 1024
-
-function Message({ role, text }) {
-  return (
-    <article className={`message ${role}`}>
-      <span className="message-role">{role === 'user' ? 'You' : 'Assistant'}</span>
-      <p>{text}</p>
-    </article>
-  )
-}
-
+const levels = [
+  10, 15, 9, 26, 19, 35, 13, 24, 44, 29, 20, 53, 35, 66, 31, 18, 36, 54, 27, 78,
+  46, 28, 62, 28, 45, 20, 11, 37, 17, 28, 9, 18, 8,
+]
 export default function App() {
-  const socketRef = useRef(null)
-  const recorderRef = useRef(null)
-  const streamRef = useRef(null)
-  const chunksRef = useRef([])
-  const audioRef = useRef(null)
-  const audioQueueRef = useRef([])
-  const playbackIdRef = useRef(0)
-  const activeTurnRef = useRef(0)
-  const ignoreResponsesRef = useRef(false)
-  const responseDoneRef = useRef(false)
-  const conversationRef = useRef(null)
-  const [connection, setConnection] = useState('connecting')
-  const [mode, setMode] = useState('')
-  const [status, setStatus] = useState('Connecting to assistant')
-  const [recording, setRecording] = useState(false)
-  const [text, setText] = useState('')
-  const [partial, setPartial] = useState('')
-  const [messages, setMessages] = useState([])
-  const [connectionAttempt, setConnectionAttempt] = useState(0)
-
-  const clearPlayback = useCallback(() => {
-    playbackIdRef.current += 1
-    audioQueueRef.current = []
-    if (audioRef.current) {
-      audioRef.current.pause()
-      audioRef.current.src = ''
-      audioRef.current = null
-    }
-  }, [])
-
-  const playNext = useCallback(() => {
-    if (audioRef.current || audioQueueRef.current.length === 0) {
-      if (!audioRef.current && responseDoneRef.current) setStatus('Ready')
-      return
-    }
-
-    const { audio, turnId } = audioQueueRef.current.shift()
-    const playbackId = playbackIdRef.current
-    const player = new Audio(`data:audio/wav;base64,${audio}`)
-    audioRef.current = player
-    setStatus('Speaking')
-    player.onended = () => {
-      if (playbackId !== playbackIdRef.current) return
-      audioRef.current = null
-      if (turnId === activeTurnRef.current) playNext()
-    }
-    player.onerror = () => {
-      if (playbackId !== playbackIdRef.current) return
-      audioRef.current = null
-      setStatus('Audio playback failed')
-    }
-    player.play().catch(() => {
-      if (playbackId !== playbackIdRef.current) return
-      audioRef.current = null
-      setStatus('Audio playback failed')
-    })
-  }, [])
-
+  const [snapshot, set] = useState(null)
+  const [bot] = useState(() => new Session(set))
+  const s = snapshot || bot.state
+  const [input, edit] = useState('')
+  const log = useRef(null)
   useEffect(() => {
-    let disposed = false
-    const socket = new WebSocket(WS_URL)
-    socketRef.current = socket
-
-    socket.onopen = () => {
-      if (disposed) return
-      setConnection('starting')
-      setStatus('Starting voice session')
-      socket.send(JSON.stringify({ type: 'start_session', mime_type: 'audio/webm' }))
-    }
-    socket.onmessage = (event) => {
-      if (disposed) return
-      let packet
-      try {
-        packet = JSON.parse(event.data)
-      } catch {
-        setStatus('Received an invalid message from the backend')
-        return
-      }
-
-      if (
-        ignoreResponsesRef.current &&
-        ['transcript_partial', 'transcript_final', 'assistant_text', 'assistant_audio', 'assistant_done', 'error'].includes(packet.type)
-      ) return
-
-      if (packet.type === 'session_ready') {
-        setMode(packet.mode)
-        setConnection('ready')
-        setStatus('Ready')
-      } else if (packet.type === 'transcript_partial') {
-        setPartial(packet.text)
-        setStatus('Listening')
-      } else if (packet.type === 'transcript_final') {
-        setPartial('')
-        setMessages((items) => [...items, { role: 'user', text: packet.text }])
-        setStatus('Thinking')
-        if (packet.turn_id) activeTurnRef.current = Math.max(activeTurnRef.current, packet.turn_id)
-      } else if (packet.type === 'assistant_text') {
-        if (packet.turn_id && packet.turn_id < activeTurnRef.current) return
-        if (packet.turn_id) activeTurnRef.current = packet.turn_id
-        responseDoneRef.current = false
-        setMessages((items) => {
-          const last = items[items.length - 1]
-          if (last?.role === 'assistant') {
-            return [...items.slice(0, -1), { ...last, text: last.text + packet.text }]
-          }
-          return [...items, { role: 'assistant', text: packet.text }]
-        })
-      } else if (packet.type === 'assistant_audio') {
-        if (packet.turn_id && packet.turn_id < activeTurnRef.current) return
-        if (packet.turn_id) activeTurnRef.current = packet.turn_id
-        responseDoneRef.current = false
-        audioQueueRef.current.push({ audio: packet.audio, turnId: packet.turn_id || activeTurnRef.current })
-        playNext()
-      } else if (packet.type === 'assistant_done') {
-        if (packet.turn_id && packet.turn_id < activeTurnRef.current) return
-        responseDoneRef.current = true
-        if (!audioRef.current && audioQueueRef.current.length === 0) setStatus('Ready')
-      } else if (packet.type === 'interrupted') {
-        activeTurnRef.current = Math.max(activeTurnRef.current, packet.turn_id || 0)
-        responseDoneRef.current = true
-        clearPlayback()
-        setStatus('Ready')
-      } else if (packet.type === 'error') {
-        setPartial('')
-        setStatus(packet.message || 'The assistant could not complete that request')
-      }
-    }
-    socket.onerror = () => {
-      if (!disposed) setStatus('Voice connection failed')
-    }
-    socket.onclose = () => {
-      if (disposed) return
-      setConnection('offline')
-      setMode('')
-      setStatus('Voice is unavailable; text chat remains available')
-    }
-
-    return () => {
-      disposed = true
-      socket.onopen = null
-      socket.onmessage = null
-      socket.onclose = null
-      socket.onerror = null
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'stop_session' }))
-      }
-      socket.close()
-      if (socketRef.current === socket) socketRef.current = null
-      if (recorderRef.current?.state === 'recording') recorderRef.current.stop()
-      streamRef.current?.getTracks().forEach((track) => track.stop())
-      clearPlayback()
-    }
-  }, [clearPlayback, connectionAttempt, playNext])
-
+    bot.connect()
+    return () => bot.disconnect()
+  }, [bot])
   useEffect(() => {
-    const conversation = conversationRef.current
-    if (conversation) conversation.scrollTop = conversation.scrollHeight
-  }, [messages, partial])
-
-  const startRecording = async () => {
-    const socket = socketRef.current
-    if (connection !== 'ready' || socket?.readyState !== WebSocket.OPEN) {
-      setStatus('Connect to the backend before starting voice')
-      return
+    const panel = log.current
+    const bottom = () => {
+      panel.scrollTop = panel.scrollHeight
     }
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      setStatus('Voice recording is not supported in this browser')
-      return
-    }
-    const mimeType = ['audio/webm;codecs=opus', 'audio/webm'].find((type) =>
-      MediaRecorder.isTypeSupported(type),
-    )
-    if (!mimeType) {
-      setStatus('This browser cannot record audio/webm')
-      return
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) {
-        stream.getTracks().forEach((track) => track.stop())
-        setStatus('Voice connection closed before recording started')
-        return
-      }
-      clearPlayback()
-      ignoreResponsesRef.current = false
-      responseDoneRef.current = false
-      chunksRef.current = []
-      streamRef.current = stream
-      const recorder = new MediaRecorder(stream, { mimeType })
-      recorderRef.current = recorder
-      recorder.ondataavailable = (event) => {
-        if (event.data.size) chunksRef.current.push(event.data)
-      }
-      recorder.onerror = () => {
-        setStatus('Microphone recording failed')
-        setRecording(false)
-        stream.getTracks().forEach((track) => track.stop())
-      }
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop())
-        streamRef.current = null
-        if (socket.readyState !== WebSocket.OPEN) {
-          setStatus('Voice connection closed before audio was sent')
-          return
-        }
-        const audio = new Blob(chunksRef.current, { type: mimeType })
-        if (!audio.size) {
-          setStatus('No audio was recorded')
-        } else if (audio.size > MAX_AUDIO_BYTES) {
-          setStatus('Recording is too large; please use a shorter turn')
-        } else {
-          setStatus('Transcribing')
-          socket.send(audio)
-        }
-      }
-      recorder.start()
-      setPartial('')
-      setStatus('Listening')
-      setRecording(true)
-    } catch (error) {
-      setStatus(
-        error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError'
-          ? 'Microphone permission denied'
-          : error?.message || 'Could not start the microphone',
-      )
+    const observer = new ResizeObserver(bottom)
+    observer.observe(panel)
+    bottom()
+    return () => observer.disconnect()
+  }, [s.rows, s.phase, s.partial])
+  const waiting = s.phase === 'Thinking',
+    talking = s.phase === 'Speaking',
+    hearing = s.phase === 'Hearing'
+  const ready = s.connection === 'Connected'
+  const label = hearing
+    ? 'Listening…'
+    : waiting
+      ? 'Preparing reply…'
+      : talking
+        ? 'Speaking'
+        : s.mic
+          ? 'Listening'
+          : ready
+            ? 'Ready to talk'
+            : 'Text chat'
+  const stats = [
+    ['Transcription', 'stt_ms'],
+    ['First token', 'first_token_ms'],
+    ['TTS startup', 'tts_first_ms'],
+    ['Server audio', 'first_audio_ms'],
+    ['Playback', 'playback_ms'],
+  ]
+  function submit(e) {
+    e.preventDefault()
+    if (input.trim() && !hearing) {
+      bot.type(input)
+      edit('')
     }
   }
-
-  const stopRecording = () => {
-    if (recorderRef.current?.state === 'recording') recorderRef.current.stop()
-    setRecording(false)
-  }
-
-  const interrupt = () => {
-    clearPlayback()
-    ignoreResponsesRef.current = true
-    responseDoneRef.current = true
-    const socket = socketRef.current
-    if (socket?.readyState === WebSocket.OPEN && connection === 'ready') {
-      socket.send(JSON.stringify({ type: 'interrupt' }))
-      setStatus('Interrupted')
-    } else {
-      setStatus('Ready')
-    }
-  }
-
-  const sendText = async (event) => {
-    event.preventDefault()
-    const value = text.trim()
-    if (!value) return
-    setText('')
-    clearPlayback()
-    ignoreResponsesRef.current = false
-    responseDoneRef.current = false
-    setMessages((items) => [...items, { role: 'user', text: value }])
-    setStatus('Thinking')
-
-    const socket = socketRef.current
-    if (connection === 'ready' && socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'text_message', text: value }))
-      return
-    }
-
-    try {
-      const response = await fetch(CHAT_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: value }),
-      })
-      const reply = await response.text()
-      if (!response.ok) throw new Error(reply || `Chat request failed (${response.status})`)
-      setMessages((items) => [...items, { role: 'assistant', text: reply }])
-      setStatus('Ready')
-    } catch (error) {
-      setStatus(error?.message || 'Text chat is unavailable')
-    }
-  }
-
-  const reconnect = () => {
-    setConnection('connecting')
-    setStatus('Connecting to assistant')
-    setConnectionAttempt((attempt) => attempt + 1)
-  }
-
   return (
-    <main className="shell">
-      <header className="topbar">
+    <main>
+      <header>
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true"><AudioLines size={17} /></span>
-          <div>
-            <h1>Speech Conversation</h1>
-            <p>Talk or type to start a turn</p>
-          </div>
+          <i>
+            <AudioLines size={23} />
+          </i>
+          Relay
         </div>
-        <div className={`connection ${connection}`}>
-          {connection === 'ready' ? <Wifi size={15} /> : <WifiOff size={15} />}
-          <span>{connection === 'ready' ? `${mode || 'Voice'} mode` : connection === 'offline' ? 'Offline' : 'Connecting'}</span>
-          {connection === 'offline' && (
-            <button className="reconnect-button" type="button" onClick={reconnect} aria-label="Reconnect">
-              <RotateCw size={14} />
+        <div className="network">
+          <b className={ready ? 'green' : ''} />
+          {ready
+            ? s.mode === 'team'
+              ? 'Live session'
+              : 'Demo session'
+            : s.connection}
+          {s.connection === 'Offline' && (
+            <button aria-label="Reconnect" onClick={() => bot.connect()}>
+              <RotateCw size={17} />
             </button>
           )}
         </div>
       </header>
-
       <section className="workspace">
-        <aside className="conversation-list">
-          <div className="panel-heading">
-            <span>Conversation</span>
-            <span className="turn-count">{messages.length ? `${messages.length} messages` : 'New conversation'}</span>
+        <aside>
+          <div className="eyebrow">
+            <Headphones size={16} /> VOICE STUDIO
           </div>
-          <div className="conversation" ref={conversationRef} aria-live="polite">
-            {messages.length === 0 && !partial ? (
-              <div className="empty-state">
-                <div className="empty-wave" aria-hidden="true">
-                  {[10, 18, 26, 38, 24, 44, 30, 16, 24, 12].map((height, index) => (
-                    <span key={index} style={{ height }} />
-                  ))}
-                </div>
-                <p>Start with a question</p>
-                <span>Your conversation will appear here</span>
-              </div>
-            ) : (
-              <>
-                {messages.map((message, index) => (
-                  <Message key={`${message.role}-${index}`} {...message} />
+          <div className={'visual ' + (s.mic || talking ? 'moving' : '')}>
+            <div className="orb">
+              <div className="wave">
+                {levels.map((h, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      height: h + '%',
+                      animationDelay: -i * 0.122 + 's',
+                    }}
+                  />
                 ))}
-                {partial && (
-                  <article className="message user pending">
-                    <span className="message-role">Listening</span>
-                    <p>{partial}</p>
-                  </article>
-                )}
-              </>
+              </div>
+            </div>
+          </div>
+          <h1 role="status">{label}</h1>
+          <p className="hint">
+            {s.mic
+              ? 'Pause for a reply. Speak again to interrupt.'
+              : 'Turn on the mic for hands-free conversation.'}
+          </p>
+          <div className="controls">
+            <button
+              className="talk"
+              disabled={!ready || s.opening}
+              onClick={() => bot.toggle()}
+            >
+              {s.mic ? <MicOff size={18} /> : <Mic size={18} />}
+              {s.mic ? 'Pause mic' : s.opening ? 'Opening…' : 'Start voice'}
+            </button>
+            {(waiting || talking) && (
+              <button
+                className="stop"
+                aria-label="Stop response"
+                onClick={() => bot.cancel()}
+              >
+                <Square size={16} fill="currentColor" />
+              </button>
             )}
           </div>
+          <details>
+            <summary>
+              <Activity size={16} /> Response time{' '}
+              <strong>
+                {s.metrics.playback_ms != null
+                  ? s.metrics.playback_ms + ' ms'
+                  : '—'}
+              </strong>
+            </summary>
+            {stats.map(([name, key]) => (
+              <div key={key} className="measure">
+                {name}
+                <progress
+                  max={Math.max(1500, ...Object.values(s.metrics))}
+                  value={s.metrics[key] || 0}
+                />
+                {s.metrics[key] != null ? s.metrics[key] + ' ms' : '—'}
+              </div>
+            ))}
+            <small>
+              Estimated from the last voiced frame or Send to scheduled
+              playback. Demo uses a tone.
+            </small>
+          </details>
         </aside>
-
-        <section className="control-panel">
-          <div className="voice-stage">
-            <div className={`mic-ring ${recording ? 'recording' : ''}`}>
-              <button
-                className="mic-button"
-                type="button"
-                aria-label={recording ? 'Stop listening' : 'Start listening'}
-                onClick={recording ? stopRecording : startRecording}
-                disabled={connection !== 'ready' || status === 'Transcribing'}
-              >
-                {recording ? <Square size={20} fill="currentColor" /> : <Mic size={25} />}
-              </button>
-            </div>
-            <div className="voice-status" role="status" aria-live="polite">
-              <span className={recording ? 'status-label active' : 'status-label'}>{status}</span>
-            </div>
-            {(status === 'Speaking' || recording) && (
-              <button
-                className="interrupt-button"
-                type="button"
-                onClick={recording ? stopRecording : interrupt}
-              >
-                <Square size={13} fill="currentColor" />
-                {recording ? 'Finish recording' : 'Interrupt'}
-              </button>
+        <article>
+          <div className="title">
+            <h2>Conversation</h2>
+            <button
+              aria-label="Clear conversation"
+              disabled={hearing || !s.rows.length}
+              onClick={() => {
+                bot.cancel()
+                bot.set({ rows: [], metrics: {}, notice: '' })
+              }}
+            >
+              <Trash2 size={17} />
+            </button>
+          </div>
+          <div className="messages" ref={log} role="log">
+            {!s.rows.length && !waiting && !hearing && (
+              <div className="empty">
+                <i>
+                  <AudioLines size={26} />
+                </i>
+                <h3>What’s on your mind?</h3>
+                <p>Ask a question by voice or text.</p>
+                {[
+                  'Explain cloud computing simply',
+                  'Help me practise an interview',
+                ].map((t) => (
+                  <button key={t} onClick={() => bot.type(t)}>
+                    {t} ↗
+                  </button>
+                ))}
+              </div>
+            )}
+            {s.rows.map((row, i) => (
+              <div key={i} className={row.role}>
+                <small>{row.role === 'user' ? 'You' : 'Relay'}</small>
+                <p>{row.content}</p>
+              </div>
+            ))}
+            {hearing && (
+              <div className="user">
+                <small>You</small>
+                <p>{s.partial || 'Listening…'}</p>
+              </div>
+            )}
+            {waiting && (
+              <div className="loading-reply" aria-label="Preparing reply">
+                <small>Relay</small>
+                <div className="skeleton" />
+                <div className="skeleton" />
+              </div>
             )}
           </div>
-
-          <form className="composer" onSubmit={sendText}>
-            <label htmlFor="message">Message</label>
-            <div className="input-row">
-              <input
-                id="message"
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-                placeholder="Type a message"
-                maxLength={4000}
-                aria-label="Type a message"
-              />
-              <button type="submit" aria-label="Send message" disabled={!text.trim()}>
-                <Send size={17} />
-              </button>
-            </div>
-            {connection !== 'ready' && <p className="fallback-note">Text chat uses the backend HTTP endpoint while voice reconnects</p>}
+          {s.notice && (
+            <p className="notice" role="alert">
+              {s.notice}
+            </p>
+          )}
+          <form onSubmit={submit}>
+            <input
+              aria-label="Message"
+              value={input}
+              maxLength={4000}
+              onChange={(e) => edit(e.target.value)}
+              placeholder="Type a message…"
+            />
+            <button aria-label="Send" disabled={!input.trim() || hearing}>
+              <ArrowUp size={19} />
+            </button>
           </form>
-        </section>
+          <footer>
+            {s.mode === 'demo'
+              ? 'Demo uses sample text and a tone.'
+              : s.live
+                ? 'Live captions via Deepgram'
+                : s.mic
+                  ? 'Microphone on · pauses end each turn'
+                  : 'Microphone off'}
+          </footer>
+        </article>
       </section>
     </main>
   )

@@ -1,53 +1,35 @@
-
 import os
-from dotenv import load_dotenv
-from anthropic import Anthropic
+from anthropic import Anthropic, AsyncAnthropic
+from settings import required
 
-# Load environment variables
-load_dotenv()
-
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
-ANTHROPIC_MODEL = os.getenv(
-    "ANTHROPIC_MODEL",
-    "claude-sonnet-5-6"
-)
-
-if not ANTHROPIC_API_KEY:
-    raise ValueError("ANTHROPIC_API_KEY is missing from .env")
-
-# Connect to Claude
-client = Anthropic(api_key=ANTHROPIC_API_KEY)
+options = dict(api_key=required("ANTHROPIC_API_KEY"), timeout=25, max_retries=0)
+client = Anthropic(**options)
+stream_client = AsyncAnthropic(**options)
 
 
-def generate_response(user_text: str) -> str:
-    """
-    Generate a conversational response using Claude.
-    """
-
-    if not user_text.strip():
-        raise ValueError("User text cannot be empty")
-
-    response = client.messages.create(
-        model=ANTHROPIC_MODEL,
+def request(text, history=()):
+    if not text.strip():
+        raise ValueError("Empty user question")
+    return dict(
+        model=os.getenv("ANTHROPIC_MODEL") or "claude-haiku-5-5",
         max_tokens=300,
         system=(
-            "You are a friendly real-time voice conversation assistant. "
-            "Give clear, natural and concise spoken responses. "
-            "Avoid Markdown, headings, bullet points and tables."
+            "You are a conversational voice assistant. Reply in the language of "
+            "the latest question unless asked otherwise. Start with a short, "
+            "useful sentence. Prefer two concise sentences unless details are "
+            "requested. Use natural speech with no lists, tables or markdown."
         ),
-        messages=[
-            {
-                "role": "user",
-                "content": user_text
-            }
-        ]
+        messages=[*history[-10:], dict(role="user", content=text.strip())],
     )
 
-    # Extract generated text
-    answer = "".join(
-        block.text
-        for block in response.content
-        if block.type == "text"
-    )
 
-    return answer.strip()
+def generate_response(user_text, history=()):
+    result = client.messages.create(**request(user_text, history))
+    return "".join(b.text for b in result.content if b.type == "text").strip()
+
+
+async def stream_response(text, history):
+    async with stream_client.messages.stream(**request(text, history)) as stream:
+        async for token in stream.text_stream:
+            if token:
+                yield token

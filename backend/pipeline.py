@@ -1,86 +1,138 @@
 import asyncio
 import base64
-import inspect
 import io
-import wave
 import logging
 import os
+import re
 import sys
+import wave
 from pathlib import Path
 from time import perf_counter
 
-mode = os.getenv("AI_MODE") or "demo"
+log = logging.getLogger("uvicorn.error")
+mode = (os.getenv("AI_MODE") or "demo").strip()
 if mode == "team":
-    sys.path.append(str(Path(__file__).resolve().parents[1] / "ai-layer"))
-    from stt import transcribe_audio
-    from llm import generate_response as answer_sync
-    from tts import generate_speech as speech_sync
-
-    async def generate_response(text):
-        return await asyncio.to_thread(answer_sync, text)
-
-    async def generate_speech(text):
-        pcm = await asyncio.to_thread(speech_sync, text)
-        if not pcm or len(pcm) % 2:
-            raise ValueError("Invalid PCM")
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wav:
-            wav.setparams((1, 2, 24000, 0, "NONE", ""))
-            wav.writeframes(pcm)
-        return buf.getvalue()
-
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai-layer"))
+    from stt import recognize
+    from llm import stream_response
+    from tts import stream_speech
 elif mode == "demo":
-    from demo import transcribe, generate_response, generate_speech
+    from demo import recognize, stream_response, stream_speech
 else:
     raise ValueError("AI_MODE must be demo or team")
 
 
-async def chunks(result):
-    if inspect.isawaitable(result):
-        result = await result
-    if hasattr(result, "__aiter__"):
-        async for item in result:
-            if item:
-                yield item
-    elif result:
-        yield result
+def wav(data, rate):
+    if not data or len(data) % 2:
+        raise ValueError("Invalid PCM")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setparams((1, 2, rate, 0, "NONE", ""))
+        out.writeframes(data)
+    return buf.getvalue()
 
 
-async def chat(text):
-    return "".join([part async for part in chunks(generate_response(text))])
+def elapsed(start):
+    return round((perf_counter() - start) * 1000)
 
 
-async def respond(text, send, ended):
-    # Stream text while a single ordered worker synthesizes sentences.
+def failure(stage, exc):
+    # Never log user messages, audio, authorization headers or provider response bodies.
+    log.warning(
+        "%s failed (%s, status=%s)",
+        stage,
+        type(exc).__name__,
+        getattr(exc, "status_code", getattr(exc, "code", None)),
+    )
+
+
+async def chat(text, history=()):
+    async with asyncio.timeout(35):
+        answer = "".join([p async for p in stream_response(text, history)]).strip()
+        if not answer:
+            raise ValueError("Empty response")
+        return answer
+
+
+async def respond(text, history, emit, start, metrics):
+    """Overlap model generation and synthesis. One ordered audio worker per turn."""
     queue = asyncio.Queue()
+    llm_start = perf_counter()
 
     async def produce():
         pending = ""
-        async for part in chunks(generate_response(text)):
-            await send("assistant_text", text=part)
-            pending += part
-            if pending.rstrip().endswith((".", "!", "?", "।")):
+        try:
+            async for token in stream_response(text, history):
+                metrics.setdefault("first_token_ms", elapsed(llm_start))
+                pending += token
+                # Prefer punctuation, but limit how long a run-on sentence can delay TTS.
+                if (
+                    len(pending.strip()) >= 12
+                    and re.search(r"[.!?。！？।]\s*$", pending)
+                ) or len(pending) > 165:
+                    cut = (
+                        len(pending)
+                        if len(pending) <= 165
+                        else pending.rfind(" ", 0, 166)
+                    )
+                    if cut > 0:
+                        queue.put_nowait(pending[:cut])
+                        pending = pending[cut:]
+            if pending.strip():
                 queue.put_nowait(pending)
-                pending = ""
-        if pending.strip():
-            queue.put_nowait(pending)
-        queue.put_nowait(None)
+            metrics["llm_ms"] = elapsed(llm_start)
+            if "first_token_ms" not in metrics:
+                raise ValueError("Empty answer")
+        except Exception as exc:
+            failure("LLM", exc)
+            queue.put_nowait(False)
+        finally:
+            queue.put_nowait(None)
 
-    async def speak():
-        first = True
+    producer = asyncio.create_task(produce())
+    muted = False
+    count = 0
+    try:
         while (sentence := await queue.get()) is not None:
-            async for data in chunks(generate_speech(sentence)):
-                await send("assistant_audio", mime_type="audio/wav",
-                           audio=base64.b64encode(data).decode())
-                if first and ended is not None:
-                    ms = (perf_counter() - ended) * 1000
-                    logging.getLogger("uvicorn.error").info(
-                        "mode=%s first_audio_ms=%.2f", mode, ms)
-                first = False
-        if first:
-            raise ValueError("No speech generated")
-
-    async with asyncio.TaskGroup() as group:
-        group.create_task(produce())
-        group.create_task(speak())
-    await send("assistant_done")
+            if sentence is False:
+                await emit("error", message="Answer generation failed. Please retry.")
+                return
+            count += 1
+            await emit("assistant_text", text=sentence, segment=count)
+            if muted:
+                await emit("text_only", text=sentence, segment=count)
+                continue
+            began = perf_counter()
+            first = True
+            try:
+                async with asyncio.timeout(25):
+                    async for pcm in stream_speech(sentence):
+                        if not pcm:
+                            continue
+                        audio = base64.b64encode(wav(pcm, 24000)).decode()
+                        metrics.setdefault("tts_first_ms", elapsed(began))
+                        metrics.setdefault("first_audio_ms", elapsed(start))
+                        await emit(
+                            "assistant_audio",
+                            audio=audio,
+                            mime_type="audio/wav",
+                            segment=count,
+                            caption=sentence if first else "",
+                            metrics=metrics.copy(),
+                        )
+                        first = False
+                if first:
+                    raise ValueError("Empty audio")
+            except Exception as exc:
+                failure("TTS", exc)
+                muted = True
+                await emit("text_only", text=sentence if first else "", segment=count)
+        if not count:
+            await emit("error", message="Empty answer. Please retry.")
+            return
+        metrics["total_ms"] = elapsed(start)
+        log.info("mode=%s timings=%s", mode, metrics)
+        await emit("assistant_done", metrics=metrics)
+    finally:
+        producer.cancel()
+        await asyncio.gather(producer, return_exceptions=True)

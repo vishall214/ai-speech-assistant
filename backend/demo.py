@@ -1,24 +1,29 @@
-"""Offline test doubles. One pair of binary frames simulates one utterance."""
+"""Offline fixtures. Never send audio outside the machine."""
+
 import asyncio
-import io
-import wave
+import math
+import struct
 
 
-async def transcribe(frames):
-    final = False
-    async for frame in frames:
-        yield ("Hello backend" if final else "Hello", final)
-        final = not final
+async def recognize(data, mime):
+    return "Hello backend"
 
 
-async def generate_response(text):
-    return "Demo reply to " + text
+async def stream_response(text, history):
+    yield "Demo reply to " + text
 
 
-async def generate_speech(text):
-    await asyncio.sleep(0.1)  # test interruption before audio
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wav:
-        wav.setparams((1, 2, 16000, 0, "NONE", ""))
-        wav.writeframes((b'\x00\x08' * 16 + b'\x00\xf8' * 16) * 100)
-    return buf.getvalue()
+async def stream_speech(text):
+    await asyncio.sleep(0.32)
+    for freq in (440, 600):
+        yield b"".join(
+            struct.pack(
+                "<h",
+                int(
+                    1800
+                    * math.sin(i * freq * math.tau / 24000)
+                    * math.sin(i * math.pi / 12000)
+                ),
+            )
+            for i in range(12000)
+        )

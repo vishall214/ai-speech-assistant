@@ -1,37 +1,137 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 from time import perf_counter
+from typing import Literal
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-load_dotenv()
-import pipeline
+load_dotenv(Path(__file__).with_name(".env"))
+import pipeline as ai
+import live
 
 app = FastAPI()
-origins = [os.getenv("FRONTEND_ORIGIN") or "http://localhost:5173"]
-app.add_middleware(CORSMiddleware, allow_origins=origins,
-                   allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+origin = os.getenv("FRONTEND_ORIGIN") or "http://localhost:5173"
+origins = [origin]
+if origin == "http://localhost:5173":
+    origins.append("http://127.0.0.1:5173")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+use_live = ai.mode == "team" and os.getenv("LIVE_STT") == "deepgram"
+if use_live and not os.getenv("DEEPGRAM_API_KEY"):
+    raise ValueError("LIVE_STT=deepgram requires DEEPGRAM_API_KEY")
+
+
+class Entry(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
 
 
 class Chat(BaseModel):
     message: str = Field(min_length=1, max_length=4000, pattern=r"\S")
+    history: list[Entry] = Field(default_factory=list, max_length=10)
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "mode": pipeline.mode}
+    return dict(status="ok", mode=ai.mode, live_stt=use_live)
 
 
 @app.post("/api/chat", response_class=PlainTextResponse)
 async def chat(body: Chat):
     try:
-        return await pipeline.chat(body.message.strip())
-    except Exception:
+        return await ai.chat(
+            body.message.strip(), [item.model_dump() for item in body.history]
+        )
+    except Exception as exc:
+        ai.failure("HTTP chat", exc)
         raise HTTPException(502, "AI service unavailable") from None
+
+
+class Turn:
+    def __init__(self, socket, number, msg, previous):
+        self.ws, self.number = socket, number
+        self.rid = msg.get("request_id")
+        self.history = previous[:]
+        if "history" in msg:
+            items = TypeAdapter(list[Entry]).validate_python(msg["history"])
+            self.history = [item.model_dump() for item in items[-10:]]
+        self.tasks = []
+        self.cancelled = False
+        self.pcm = bytearray()
+        self.queue = asyncio.Queue()
+        self.recognizer = None
+        self.streaming = False
+
+    def spawn(self, coro):
+        task = asyncio.create_task(coro)
+        self.tasks.append(task)
+        return task
+
+    async def stop(self):
+        self.cancelled = True
+        for t in self.tasks:
+            t.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+
+    async def send(self, kind, **data):
+        if not self.cancelled:
+            await self.ws.send_json(
+                dict(type=kind, turn_id=self.number, request_id=self.rid, **data)
+            )
+
+    async def partial(self, text):
+        await self.send("transcript_partial", text=text)
+
+    async def run(self, value, mime, previous):
+        start = perf_counter()
+        metrics = {}
+        reply = []
+
+        async def emit(kind, **data):
+            if kind == "assistant_text":
+                reply.append(data["text"])
+            if kind == "assistant_done":
+                previous[:] = [
+                    *self.history,
+                    dict(role="user", content=value[:4000]),
+                    dict(role="assistant", content="".join(reply)[:4000]),
+                ][-10:]
+            await self.send(kind, **data)
+
+        stage = "STT"
+        try:
+            async with asyncio.timeout(65):
+                if isinstance(value, bytes):
+                    text = ""
+                    if self.recognizer:
+                        try:
+                            text = await asyncio.wait_for(self.recognizer, 4)
+                        except Exception as exc:
+                            ai.failure("live STT", exc)
+                    value = text or await ai.recognize(value, mime)
+                    metrics["stt_ms"] = ai.elapsed(start)
+                    if not value.strip():
+                        await self.send(
+                            "error", message="No speech detected. Please try again."
+                        )
+                        return
+                    await self.send("transcript_final", text=value)
+                stage = "Response"
+                await ai.respond(value, self.history, emit, start, metrics)
+        except Exception as exc:
+            ai.failure(stage, exc)
+            await self.send(
+                "error", message=stage + " failed. Please retry or type your question."
+            )
 
 
 @app.websocket("/ws/voice")
@@ -39,112 +139,98 @@ async def voice(ws: WebSocket):
     if ws.headers.get("origin") not in [None, *origins]:
         return await ws.close(code=1008)
     await ws.accept()
-    audio = asyncio.Queue(maxsize=100)
-    lock = asyncio.Lock()
-    ready = False
-    mime = "audio/webm"
-    listener = reply = None
-    packet = {"type": "websocket.disconnect"}
-    turn = 0
+    current = None
+    previous = []
+    mime = None
+    number = 0
 
-    async def send(kind, token=None, **data):
-        async with lock:
-            if token is not None:
-                if token != turn:
-                    raise asyncio.CancelledError
-                data["turn_id"] = token
-            await ws.send_json({"type": kind, **data})
-
-    def cancel():
-        nonlocal turn
-        turn += 1
-        if reply and not reply.done():
-            reply.cancel()
-
-    async def answer(text, token, ended):
-        async def emit(kind, **data):
-            await send(kind, token, **data)
-        try:
-            if isinstance(text, bytes):
-                text = await asyncio.to_thread(pipeline.transcribe_audio, text, mime)
-                if not text.strip():
-                    raise ValueError("Empty transcript")
-                await emit("transcript_final", text=text)
-            await pipeline.respond(text, emit, ended)
-        except Exception:
-            await emit("error", message="Response generation failed")
-
-    def start(text, ended=None):
-        nonlocal reply
-        cancel()
-        reply = asyncio.create_task(answer(text, turn, ended))
-
-    async def frames():
-        while True:
-            yield await audio.get()
-
-    async def listen():
-        try:
-            async for text, final in pipeline.transcribe(frames()):
-                ended = perf_counter()
-                if not text.strip():
-                    continue
-                if final:
-                    previous = turn
-                    await send("transcript_final", text=text)
-                    if previous == turn:
-                        start(text, ended)
-                else:
-                    await send("transcript_partial", text=text)
-        except Exception:
-            await send("error", message="Speech recognition failed. Reconnect.")
+    async def begin(msg):
+        nonlocal current, number
+        if current:
+            await current.stop()
+        number += 1
+        current = Turn(ws, number, msg, previous)
 
     try:
         while True:
             packet = await ws.receive()
             if packet["type"] == "websocket.disconnect":
-                break
+                return
             frame = packet.get("bytes")
-            if frame is not None:
-                if ready and pipeline.mode == "team" and 0 < len(frame) <= 8 * 1024 * 1024:
-                    start(frame, perf_counter())
-                elif listener and not listener.done() and 0 < len(frame) <= 65536 and not audio.full():
-                    audio.put_nowait(frame)
-                else:
-                    await send("error", message="Audio rejected. Check session and frame size.")
-                continue
             try:
-                msg = json.loads(packet["text"])
-            except ValueError:
-                msg = {}
-            kind = msg.get("type") if isinstance(msg, dict) else None
-            if kind == "stop_session":
-                break
-            if kind == "start_session" and not ready:
-                mime = msg.get("mime_type", "audio/webm")
-                if mime not in ("audio/webm", "audio/wav"):
-                    await send("error", message="Choose audio/webm or audio/wav")
+                if frame is not None:
+                    if not mime or not 0 < len(frame) <= (
+                        65536 if ai.mode == "demo" else 8 * 1024 * 1024
+                    ):
+                        raise ValueError()
+                    if current and current.streaming:
+                        if (
+                            len(frame) % 2
+                            or len(current.pcm) + len(frame) > 16000 * 2 * 61
+                        ):
+                            await current.stop()
+                            current = None
+                            raise ValueError()
+                        current.pcm.extend(frame)
+                        if current.recognizer:
+                            current.queue.put_nowait(frame)
+                    else:
+                        await begin({})
+                        current.spawn(current.run(frame, mime, previous))
                     continue
-                ready = True
-                if pipeline.mode == "demo":
-                    listener = asyncio.create_task(listen())
-                await send("session_ready", mode=pipeline.mode)
-            elif not ready:
-                await send("error", message="Send start_session first")
-            elif kind == "interrupt":
-                old = turn
-                cancel()
-                await send("interrupted", turn_id=old)
-            elif kind == "text_message" and isinstance(msg.get("text"), str) and 0 < len(msg["text"].strip()) <= 4000:
-                start(msg["text"].strip())
-            else:
-                await send("error", message="Invalid event or text")
+                msg = json.loads(packet["text"])
+                if not isinstance(msg, dict):
+                    raise ValueError()
+                kind = msg.get("type")
+                if kind == "stop_session":
+                    break
+                if kind == "start_session" and not mime:
+                    if msg.get("mime_type", "audio/webm") not in (
+                        "audio/webm",
+                        "audio/wav",
+                    ):
+                        raise ValueError()
+                    mime = msg.get("mime_type", "audio/webm")
+                    await ws.send_json(
+                        dict(type="session_ready", mode=ai.mode, live_stt=use_live)
+                    )
+                elif not mime:
+                    await ws.send_json(
+                        dict(type="error", message="Send start_session first")
+                    )
+                elif kind == "interrupt":
+                    if current:
+                        await current.stop()
+                        current = None
+                    await ws.send_json(dict(type="interrupted", turn_id=number))
+                elif kind == "text_message":
+                    text = Chat.model_validate(
+                        dict(message=msg.get("text"))
+                    ).message.strip()
+                    await begin(msg)
+                    current.spawn(current.run(text, mime, previous))
+                elif kind == "audio_start":
+                    await begin(msg)
+                    current.streaming = True
+                    if use_live:
+                        current.recognizer = current.spawn(
+                            live.transcribe(current.queue, current.partial)
+                        )
+                elif kind == "audio_end" and current and current.streaming:
+                    current.streaming = False
+                    current.queue.put_nowait(None)
+                    audio = ai.wav(bytes(current.pcm), 16000)
+                    current.pcm.clear()
+                    current.spawn(current.run(audio, "audio/wav", previous))
+                else:
+                    raise ValueError()
+            except (ValueError, ValidationError):
+                await ws.send_json(
+                    dict(type="error", message="Invalid event, audio or message size")
+                )
+        await ws.close()
     except WebSocketDisconnect:
         pass
     finally:
-        cancel()
-        if listener:
-            listener.cancel()
-        await asyncio.gather(*(t for t in (listener, reply) if t), return_exceptions=True)
-        if packet["type"] != "websocket.disconnect":
-            await ws.close()
+        if current:
+            await current.stop()

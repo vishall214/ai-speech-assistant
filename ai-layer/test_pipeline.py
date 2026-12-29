@@ -1,18 +1,26 @@
+from pathlib import Path
+import sys
+
+here = Path(__file__).resolve().parent
+default = here / "test_audio.wav"
+sample = (
+    Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else (default if default.exists() else here / "sample-question.wav")
+)
+print("Audio source:", sample)
 
 import wave
 from pipeline import process_audio
 
 # Read the test recording
-with open("test_audio.wav", "rb") as file:
+with sample.open("rb") as file:
     audio_bytes = file.read()
 
 print("Starting complete AI pipeline...\n")
 
 # Run all three AI components
-result = process_audio(
-    audio_bytes=audio_bytes,
-    mime_type="audio/wav"
-)
+result = process_audio(audio_bytes=audio_bytes, mime_type="audio/wav")
 
 # Display recognized text and AI response
 print("\n========== FINAL RESULT ==========")

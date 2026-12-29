@@ -24,13 +24,26 @@ export class Session {
     notice: '',
     metrics: {},
     partial: '',
+    calibrating: false,
+    speechProbability: 0,
+    noiseFloor: null,
+    vadReady: true,
+    micPreset: 'balanced',
   }
   constructor(render) {
     this.render = render
+    const saved = localStorage.getItem('relay-mic-preset')
+    this.state.micPreset =
+      saved === 'low' || saved === 'high' ? saved : 'balanced'
   }
   set(changes) {
     this.state = { ...this.state, ...changes }
     this.render(this.state)
+  }
+  setMicPreset(preset) {
+    if (!['low', 'balanced', 'high'].includes(preset)) return
+    localStorage.setItem('relay-mic-preset', preset)
+    this.set({ micPreset: preset })
   }
   add(role, content) {
     this.set({
@@ -284,6 +297,27 @@ export class Session {
       const mic = await capture({
         playing: () => this.player.busy,
         sensitivity: Number(import.meta.env.VITE_MIC_SENSITIVITY || 1),
+        preset: this.state.micPreset,
+        calibrationMs: Number(import.meta.env.VITE_VAD_CALIBRATION_MS || 1800),
+        minSpeechMs: Number(import.meta.env.VITE_VAD_MIN_SPEECH_MS || 250),
+        preRollMs: Number(import.meta.env.VITE_VAD_PREROLL_MS || 300),
+        silenceMs: Number(import.meta.env.VITE_VAD_SILENCE_MS || 450),
+        autoGainControl:
+          (import.meta.env.VITE_MIC_AUTO_GAIN || 'false').toLower === 'true',
+        calibrated: (noise) => {
+          this.set({ calibrating: false, noiseFloor: noise, phase: 'Listening' })
+        },
+        calibrating: () => this.set({ calibrating: true }),
+        probability: (probability) =>
+          this.set({ speechProbability: probability }),
+        vadWarning: (_error) => {
+          if (import.meta.env.DEV)
+            this.set({
+              notice: 'Neural VAD unavailable. Using calibrated energy fallback.',
+              vadReady: false,
+            })
+        },
+        vadReady: (ready) => this.set({ vadReady: ready }),
         lost: () => this.stopMic(),
         start: () => {
           if (token !== this.micToken) return

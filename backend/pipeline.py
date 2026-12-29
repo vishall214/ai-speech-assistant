@@ -32,6 +32,40 @@ def wav(data, rate):
     return buf.getvalue()
 
 
+def validate_audio(data, mime):
+    if mime != "audio/wav":
+        return True
+    if not data or len(data) < 44:
+        return False
+    try:
+        with wave.open(io.BytesIO(data), "rb") as source:
+            channels, width, rate, frames, _, _ = source.getparams()
+            if channels != 1 or width != 2 or rate != 16000 or frames < 16000 * 0.15:
+                return False
+            pcm = source.readframes(frames)
+    except (wave.Error, EOFError):
+        return False
+    if len(pcm) != frames * 2:
+        return False
+    if not any(pcm):
+        return False
+    voiced = 0
+    frame_count = 0
+    for offset in range(0, len(pcm) - 1, 640):
+        block = pcm[offset:offset + 640]
+        if len(block) < 640:
+            break
+        rms = sum(
+            (int.from_bytes(block[i:i + 2], "little", signed=True) / 32768) ** 2
+            for i in range(0, len(block), 2)
+        ) / 320
+        rms = rms ** 0.5
+        frame_count += 1
+        if rms >= 0.012:
+            voiced += 1
+    return frame_count > 0 and voiced / frame_count >= 0.10
+
+
 def elapsed(start):
     return round((perf_counter() - start) * 1000)
 
@@ -112,8 +146,30 @@ async def respond(text, history, emit, start, metrics):
             began = perf_counter()
             first = True
             try:
-                async with asyncio.timeout(25):
-                    async for pcm in stream_speech(sentence):
+                first_timeout = int(os.getenv("TTS_FIRST_AUDIO_TIMEOUT_MS") or "8000") / 1000
+                total_timeout = int(os.getenv("TTS_TOTAL_TIMEOUT_MS") or "25000") / 1000
+                async with asyncio.timeout(total_timeout):
+                    audio_iterator = stream_speech(sentence)
+                    iterator = audio_iterator.__aiter__()
+                    async with asyncio.timeout(first_timeout):
+                        try:
+                            pcm = await iterator.__anext__()
+                        except StopAsyncIteration:
+                            pcm = None
+                    if pcm:
+                        audio = base64.b64encode(wav(pcm, 24000)).decode()
+                        metrics.setdefault("tts_first_ms", elapsed(began))
+                        metrics.setdefault("first_audio_ms", elapsed(start))
+                        await emit(
+                            "assistant_audio",
+                            audio=audio,
+                            mime_type="audio/wav",
+                            segment=count,
+                            caption=sentence if first else "",
+                            metrics=metrics.copy(),
+                        )
+                        first = False
+                    async for pcm in iterator:
                         if not pcm:
                             continue
                         audio = base64.b64encode(wav(pcm, 24000)).decode()

@@ -254,6 +254,16 @@ async def voice(ws: WebSocket):
                     current.queue.put_nowait(None)
                     audio = ai.wav(bytes(current.pcm), 16000)
                     current.pcm.clear()
+                    if not current.recognizer and not ai.validate_audio(audio, "audio/wav"):
+                        await current.send(
+                            "error",
+                            code="INVALID_AUDIO",
+                            message="No clear speech detected. Please try again.",
+                            recoverable=True,
+                        )
+                        await current.stop()
+                        current = None
+                        continue
                     current.spawn(current.run(audio, "audio/wav", previous))
                 else:
                     raise ValueError()

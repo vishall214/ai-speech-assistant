@@ -81,6 +81,7 @@ try:
         assert p.evaluate("starts===2 && !earlyLeak")
         p.get_by_text("Start voice").click()
         p.get_by_text("Pause mic").wait_for()
+        p.wait_for_timeout(2000)
         p.evaluate("signal(.24)")
         p.wait_for_function("events.includes('audio_start')")
         p.wait_for_timeout(220)

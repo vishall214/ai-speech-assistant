@@ -40,8 +40,10 @@ export default function App() {
     talking = s.phase === 'Speaking',
     hearing = s.phase === 'Hearing'
   const ready = s.connection === 'Connected'
-  const label = hearing
-    ? 'Listening…'
+  const label = s.calibrating
+    ? 'Calibrating microphone...'
+    : hearing
+      ? 'Listening…'
     : waiting
       ? 'Preparing reply…'
       : talking
@@ -133,6 +135,37 @@ export default function App() {
               </button>
             )}
           </div>
+          <details className="mic-settings">
+            <summary>Microphone settings</summary>
+            <label>
+              Sensitivity
+              <select
+                value={s.micPreset}
+                onChange={(e) => bot.setMicPreset(e.target.value)}
+                aria-label="Microphone sensitivity"
+              >
+                <option value="low">Low sensitivity</option>
+                <option value="balanced">Balanced</option>
+                <option value="high">High sensitivity</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className="recalibrate"
+              disabled={s.opening}
+              onClick={() => {
+                if (s.mic) bot.stopMic()
+                void bot.toggle()
+              }}
+            >
+              Recalibrate microphone
+            </button>
+            <div className="mic-status">
+              <span>Speech {s.speechProbability ? Math.round(s.speechProbability * 100) : 0}%</span>
+              <span>Noise {s.noiseFloor == null ? '—' : s.noiseFloor.toFixed(3)}</span>
+              <span>{s.vadReady ? 'Silero VAD' : 'Energy fallback'}</span>
+            </div>
+          </details>
           <details>
             <summary>
               <Activity size={16} /> Response time{' '}

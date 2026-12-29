@@ -17,6 +17,13 @@ import llm, tts, stt
 from pipeline import wav
 
 
+def voice_fixture():
+    return b"".join(
+        int(8000 * ((i % 40) / 40 - 0.5)).to_bytes(2, "little", signed=True)
+        for i in range(4800)
+    )
+
+
 class Stream:
     async def __aenter__(self):
         return self
@@ -66,14 +73,15 @@ with (
         for i in range(2):
             if i:
                 ws.send_json(dict(type="audio_start", request_id=2))
-                ws.send_bytes(bytes(2400))
-                ws.send_bytes(bytes(2400))
+                fixture = voice_fixture()
+                ws.send_bytes(fixture[:2400])
+                ws.send_bytes(fixture[2400:])
                 ws.send_json(dict(type="audio_end"))
             else:
-                ws.send_bytes(wav(bytes(4800), 16000))
+                ws.send_bytes(wav(voice_fixture(), 16000))
             assert event("transcript_final")["text"] == "Question"
             assert recognize.call_args.kwargs["contents"][0].inline_data.data == wav(
-                bytes(4800), 16000
+                voice_fixture(), 16000
             )
             for n in [1, 2]:
                 text = event("assistant_text")

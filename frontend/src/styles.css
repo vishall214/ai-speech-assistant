@@ -363,6 +363,46 @@ footer {
   border-radius: 10px;
   margin-bottom: 9px;
 }
+.mic-settings {
+  margin-top: 14px;
+  border-top: 1px solid #ffffff25;
+  padding-top: 12px;
+  text-align: left;
+  color: #d2d3ed;
+  font-size: 12px;
+}
+.mic-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+.mic-settings select {
+  max-width: 150px;
+  color: #282347;
+  background: #f5f4ff;
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.recalibrate {
+  width: 100%;
+  height: 34px;
+  margin-top: 8px;
+  border: 1px solid #ffffff30;
+  border-radius: 9px;
+  color: #dfe0f7;
+  background: #ffffff10;
+  font-size: 12px;
+}
+.mic-status {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+  color: #aaaed1;
+  text-align: center;
+}
 @media (max-width: 760px) {
   main {
     padding: 0 12px 16px;

@@ -44,10 +44,14 @@ def elapsed(start):
 
 def failure(stage, exc):
     # Never log user messages, audio, authorization headers or provider response bodies.
+    detail = str(exc).strip()
+    if len(detail) > 300:
+        detail = detail[:300]
     log.warning(
-        "%s failed (%s, status=%s)",
+        "%s failed (%s, detail=%s, status=%s)",
         stage,
         type(exc).__name__,
+        detail or "none",
         getattr(exc, "status_code", getattr(exc, "code", None)),
     )
 

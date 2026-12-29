@@ -53,6 +53,8 @@ class Router:
             raise ValueError("Choose base or small")
         self.language = os.getenv("WHISPER_LANGUAGE", "auto")
         self.whisper = self.voice = None
+        self.stt_error = None
+        self.tts_error = None
         self.recorder, self.speaker = Worker("whisper"), Worker("piper")
         self.until = {}
         self.last_stt = ContextVar("turn_stt", default="none")
@@ -107,10 +109,15 @@ class Router:
                 try:
                     await worker.run(load)
                 except Exception as exc:
+                    reason = f"{type(exc).__name__}: {str(exc)[:300]}"
+                    if name == "STT":
+                        self.stt_error = reason
+                    else:
+                        self.tts_error = reason
                     log.warning(
-                        "%s not ready (%s). Check model files with scripts/download_models.py",
+                        "%s not ready: %s",
                         name,
-                        type(exc).__name__,
+                        reason,
                     )
 
     def close(self):
@@ -125,6 +132,8 @@ class Router:
             whisper_ready=self.whisper is not None,
             piper_ready=self.voice is not None,
             gemini_fallback=self.fallback and bool(os.getenv("GEMINI_API_KEY")),
+            stt_error=self.stt_error,
+            tts_error=self.tts_error,
         )
 
     def cloud(self, stage):
@@ -158,16 +167,24 @@ class Router:
 
     def infer(self, x):
         if self.whisper is None:
-            raise Unavailable("Whisper unavailable")
-        segments, _ = self.whisper.transcribe(
-            x,
-            language=None if self.language == "auto" else self.language,
-            beam_size=int(os.getenv("WHISPER_BEAM_SIZE", "1")),
-            temperature=0,
-            condition_on_previous_text=False,
-            vad_filter=False,
-        )
-        return "".join(s.text for s in segments).strip()
+            raise Unavailable(self.stt_error or "Whisper unavailable")
+        try:
+            segments, _ = self.whisper.transcribe(
+                x,
+                language=None if self.language == "auto" else self.language,
+                beam_size=int(os.getenv("WHISPER_BEAM_SIZE", "1")),
+                temperature=0,
+                condition_on_previous_text=False,
+                vad_filter=False,
+            )
+            return "".join(s.text for s in segments).strip()
+        except Exception as exc:
+            log.warning(
+                "STT transcription failed: %s: %s",
+                type(exc).__name__,
+                str(exc)[:300],
+            )
+            raise Unavailable("Local Whisper transcription failed") from exc
 
     async def recognize(self, data, mime):
         x = await self.recorder.run(self.decode, data, mime)

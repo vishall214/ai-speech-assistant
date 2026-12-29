@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 from time import perf_counter
 from typing import Literal
@@ -11,6 +12,9 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 load_dotenv(Path(__file__).with_name(".env"))
+backend_dir = Path(__file__).resolve().parent
+if str(backend_dir) not in sys.path:
+    sys.path.insert(0, str(backend_dir))
 import pipeline as ai
 import live
 from contextlib import asynccontextmanager

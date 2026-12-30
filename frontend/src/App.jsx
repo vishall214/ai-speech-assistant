@@ -1,28 +1,16 @@
-import {Workspace,Actions} from './Workspace'
+import { Workspace, Actions } from './Workspace'
 import { ProviderPanel } from './ProviderPanel'
 import { useEffect, useRef, useState } from 'react'
-import {
-  AudioLines,
-  ArrowUp,
-  Mic,
-  MicOff,
-  RotateCw,
-  Square,
-  Trash2,
-  Activity,
-  Headphones,
-} from 'lucide-react'
 import { Session } from './socket'
 
-const levels = [
-  10, 15, 9, 26, 19, 35, 13, 24, 44, 29, 20, 53, 35, 66, 31, 18, 36, 54, 27, 78,
-  46, 28, 62, 28, 45, 20, 11, 37, 17, 28, 9, 18, 8,
-]
 export default function App() {
   const [snapshot, set] = useState(null)
   const [bot] = useState(() => new Session(set))
   const s = snapshot || bot.state
   const [input, edit] = useState('')
+  const [drawer, show] = useState(false)
+  const [tools, install] = useState(null)
+  const info = useRef(null)
   const log = useRef(null)
   useEffect(() => {
     bot.connect()
@@ -41,7 +29,8 @@ export default function App() {
   const waiting = s.phase === 'Thinking',
     talking = s.phase === 'Speaking',
     hearing = s.phase === 'Hearing'
-  const ready = s.connection === 'Connected' && (!s.workspace || (s.current && !s.indexing))
+  const ready =
+    s.connection === 'Connected' && (!s.workspace || (s.current && !s.indexing))
   const label = s.calibrating
     ? 'Calibrating microphone…'
     : hearing
@@ -69,79 +58,271 @@ export default function App() {
       edit('')
     }
   }
+  const locked = hearing || s.indexing || !!(s.workspace && !s.current)
+  const ms = s.metrics.playback_ms
+  const hints = s.current?.grounded
+    ? [
+        'Summarize this document',
+        'List the key figures',
+        'What are the main findings?',
+      ]
+    : ['Explain a concept', 'Practice an interview']
   return (
-    <main>
-      <header>
+    <main
+      data-theme="light"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') show(false)
+      }}
+    >
+      {drawer && (
+        <button
+          aria-label="Close sidebar"
+          className="scrim"
+          onClick={() => show(false)}
+        />
+      )}
+      <aside className={drawer ? 'visibleSide' : ''}>
         <div className="brand">
-          <i>
-            <AudioLines size={23} />
-          </i>
-          Relay
+          <b>R</b> Relay
+          <button className="btn btn-ghost mobile" onClick={() => show(false)}>
+            Close
+          </button>
         </div>
-        <div className="network">
-          <b className={ready ? 'green' : ''} />
-          {ready
-            ? s.mode === 'team'
-              ? 'Live session'
-              : 'Demo session'
-            : s.connection}
+        {s.workspace ? (
+          <Workspace
+            bot={bot}
+            s={s}
+            reset={edit}
+            close={() => show(false)}
+            tools={tools}
+          />
+        ) : (
+          <div className="library">
+            <p>
+              {s.connection === 'Connecting'
+                ? 'Connecting…'
+                : 'Session history is unavailable.'}
+            </p>
+          </div>
+        )}
+        <button
+          className="btn btn-ghost prefs"
+          onClick={() => info.current.showModal()}
+        >
+          Voice settings <span>↗</span>
+        </button>
+      </aside>
+      <article>
+        <header>
+          <button
+            className="btn btn-soft btn-sm mobile"
+            onClick={() => show(true)}
+          >
+            Chats
+          </button>
+          <strong>{s.current?.title || 'New chat'}</strong>
+          <span className="badge badge-soft">
+            <i
+              className={
+                'status ' + (ready ? 'status-success' : 'status-warning')
+              }
+            />
+            {s.connection === 'Connected'
+              ? s.mode === 'team'
+                ? 'Live session'
+                : 'Demo session'
+              : s.connection}
+          </span>
           {s.connection === 'Offline' && (
-            <button aria-label="Reconnect" onClick={() => bot.connect()}>
-              <RotateCw size={17} />
+            <button
+              className="btn btn-sm"
+              aria-label="Reconnect"
+              onClick={() => bot.connect()}
+            >
+              Reconnect
             </button>
           )}
-        </div>
-      </header>
-      {s.workspace && <Workspace bot={bot} s={s} reset={edit}/>}<section className="workspace">
-        <aside>
-          <div className="eyebrow">
-            <Headphones size={16} /> VOICE STUDIO
-          </div>
-          <div className={'visual ' + (s.mic || talking ? 'moving' : '')}>
-            <div className="orb">
-              <div className="wave">
-                {levels.map((h, i) => (
-                  <span
-                    key={i}
-                    style={{
-                      height: h + '%',
-                      animationDelay: -i * 0.122 + 's',
+          <button
+            className="btn btn-sm btn-ghost perf"
+            onClick={() => info.current.showModal()}
+          >
+            Performance {ms != null ? '· ' + ms + ' ms' : ''}
+          </button>
+        </header>
+        <div className="messages" role="log" ref={log}>
+          {!s.rows.length && !waiting && !hearing && (
+            <section className="welcome">
+              <h3>
+                {s.current?.grounded
+                  ? 'Document conversation'
+                  : 'Relay assistant'}
+              </h3>
+              <h1>
+                {s.current?.grounded ? (
+                  'Ask about your files.'
+                ) : (
+                  <>
+                    What’s on <em>your mind?</em>
+                  </>
+                )}
+              </h1>
+              <p>
+                {s.current?.grounded
+                  ? 'Ask a question and check the sources below the reply.'
+                  : 'Start with your voice, type a question or attach a document.'}
+              </p>
+              <div className="examples">
+                {hints.map((t, i) => (
+                  <button
+                    key={t}
+                    className="btn btn-outline"
+                    disabled={locked}
+                    onClick={() => {
+                      edit(
+                        s.current?.grounded
+                          ? t
+                          : [
+                              'Explain how ',
+                              'Help me prepare for an interview for ',
+                            ][i],
+                      )
+                      document.querySelector('#message').focus()
                     }}
-                  />
+                  >
+                    {t} ↗
+                  </button>
                 ))}
+              </div>
+            </section>
+          )}
+          {s.rows.map((row, i) => (
+            <div key={i} className={row.role}>
+              <small>{row.role === 'user' ? 'You' : 'Relay'}</small>
+              <p>{row.content}</p>
+              <Actions row={row} bot={bot} s={s} i={i} />
+            </div>
+          ))}
+          {hearing && (
+            <div className="user">
+              <small>You</small>
+              <p>{s.partial || 'Listening…'}</p>
+            </div>
+          )}
+          {waiting && (
+            <div className="loading-reply" aria-label="Preparing reply">
+              <small>
+                Relay <span className="loading loading-dots loading-xs" />
+              </small>
+              <div className="skeleton" />
+              <div className="skeleton" />
+            </div>
+          )}
+        </div>
+        {s.notice && (
+          <p className="notice" role="alert">
+            {s.notice}
+          </p>
+        )}
+
+        <section className="dockarea">
+          <div className="composer">
+            <form onSubmit={submit}>
+              <input
+                id="message"
+                aria-label="Message"
+                className="input"
+                value={input}
+                maxLength={4000}
+                onChange={(e) => edit(e.target.value)}
+                placeholder={
+                  s.current?.grounded
+                    ? 'Ask about your documents…'
+                    : 'Message Relay…'
+                }
+              />
+              <button
+                className="btn btn-primary btn-sm"
+                aria-label="Send"
+                disabled={!input.trim() || locked}
+              >
+                Send ↑
+              </button>
+            </form>
+            <div className="toolbar">
+              <div ref={install} className="attachments" />
+              {(waiting || talking) && (
+                <button
+                  className="btn btn-error btn-soft btn-sm"
+                  aria-label="Stop response"
+                  onClick={() => bot.cancel()}
+                >
+                  Stop
+                </button>
+              )}
+              <button
+                className={
+                  'btn btn-sm ' + (s.mic ? 'btn-error btn-soft' : 'btn-neutral')
+                }
+                disabled={!ready || s.opening}
+                onClick={() => bot.toggle()}
+              >
+                {s.opening ? 'Opening…' : s.mic ? 'Pause mic' : 'Start voice'}
+              </button>
+            </div>
+          </div>
+          <footer>
+            <span role="status">
+              {(s.mic || waiting) && (
+                <i className="loading loading-bars loading-xs" />
+              )}
+              {label}
+            </span>
+            <button onClick={() => info.current.showModal()}>
+              Voice &amp; usage ↗
+            </button>
+          </footer>
+        </section>
+      </article>
+      <dialog className="modal" ref={info}>
+        <div className="modal-box">
+          <div className="flex justify-between items-center">
+            <h2>Session details</h2>
+            <button className="btn btn-sm" onClick={() => info.current.close()}>
+              Close
+            </button>
+          </div>
+          <div className="stats bg-base-200 w-full my-4">
+            <div className="stat">
+              <div className="stat-title">Estimated playback delay</div>
+              <div className="stat-value text-primary">
+                {ms == null ? '—' : ms + ' ms'}
+              </div>
+              <div className="stat-desc">
+                {ms == null
+                  ? 'Updates after a spoken reply'
+                  : 'From last speech or Send to playback'}
               </div>
             </div>
           </div>
-          <h1 role="status">{label}</h1>
-          <p className="hint">
-            {s.mic
-              ? 'Speak English. Pause for a reply or speak again to interrupt.'
-              : 'Turn on the mic for hands-free conversation.'}
-          </p>
-          <div className="controls">
-            <button
-              className="talk"
-              disabled={!ready || s.opening}
-              onClick={() => bot.toggle()}
-            >
-              {s.mic ? <MicOff size={18} /> : <Mic size={18} />}
-              {s.mic ? 'Pause mic' : s.opening ? 'Opening…' : 'Start voice'}
-            </button>
-            {(waiting || talking) && (
-              <button
-                className="stop"
-                aria-label="Stop response"
-                onClick={() => bot.cancel()}
-              >
-                <Square size={16} fill="currentColor" />
-              </button>
-            )}
-          </div>
-          <details className="mic-settings">
-            <summary>Microphone settings</summary>
+          {stats.map(([name, key]) => (
+            <div key={key} className="timing">
+              {name}
+              <progress
+                className="progress progress-primary"
+                max={Math.max(1500, ...Object.values(s.metrics))}
+                value={s.metrics[key] || 0}
+              />
+              <span>
+                {s.metrics[key] != null ? s.metrics[key] + ' ms' : '—'}
+              </span>
+            </div>
+          ))}
+          <section className="mic-settings">
+            <h3>Microphone settings</h3>
             <label>
               Sensitivity
               <select
+                className="select select-sm"
                 value={s.micPreset}
                 onChange={(e) => bot.setMicPreset(e.target.value)}
                 aria-label="Microphone sensitivity"
@@ -153,18 +334,22 @@ export default function App() {
             </label>
             <label>
               Pause before reply
-              <select aria-label="Pause before reply" value={s.longPauses ? 'long' : 'normal'}
-                onChange={e => {
+              <select
+                className="select select-sm"
+                aria-label="Pause before reply"
+                value={s.longPauses ? 'long' : 'normal'}
+                onChange={(e) => {
                   localStorage.setItem('relay-pauses', e.target.value)
-                  bot.set({longPauses: e.target.value === 'long'})
-                }}>
+                  bot.set({ longPauses: e.target.value === 'long' })
+                }}
+              >
                 <option value="normal">Normal</option>
                 <option value="long">Longer pauses</option>
               </select>
             </label>
             <button
               type="button"
-              className="recalibrate"
+              className="btn btn-soft btn-sm"
               disabled={s.opening}
               onClick={() => {
                 if (s.mic) bot.stopMic()
@@ -174,116 +359,25 @@ export default function App() {
               Recalibrate microphone
             </button>
             <div className="mic-status">
-              <span>Speech {s.speechProbability ? Math.round(s.speechProbability * 100) : 0}%</span>
-              <span>Noise {s.noiseFloor == null ? '—' : s.noiseFloor.toFixed(3)}</span>
+              <span>
+                Speech{' '}
+                {s.speechProbability
+                  ? Math.round(s.speechProbability * 100)
+                  : 0}
+                %
+              </span>
+              <span>
+                Noise {s.noiseFloor == null ? '—' : s.noiseFloor.toFixed(3)}
+              </span>
               <span>{s.vadReady ? 'Silero V5' : 'VAD inactive'}</span>
             </div>
-          </details>
-          <details>
-            <summary>
-              <Activity size={16} /> Response time{' '}
-              <strong>
-                {s.metrics.playback_ms != null
-                  ? s.metrics.playback_ms + ' ms'
-                  : '—'}
-              </strong>
-            </summary>
-            {stats.map(([name, key]) => (
-              <div key={key} className="measure">
-                {name}
-                <progress
-                  max={Math.max(1500, ...Object.values(s.metrics))}
-                  value={s.metrics[key] || 0}
-                />
-                {s.metrics[key] != null ? s.metrics[key] + ' ms' : '—'}
-              </div>
-            ))}
-            <small>
-              Estimated from the last voiced frame or Send to scheduled
-              playback.
-            </small>
-          </details>
+          </section>
           <ProviderPanel s={s} />
-        </aside>
-        <article>
-          <div className="title">
-            <h2>{s.current?.title || "Conversation"}</h2>
-            {!s.workspace && <>
-            <button
-              aria-label="Clear conversation"
-              disabled={hearing || !s.rows.length}
-              onClick={() => {
-                bot.cancel()
-                bot.set({ rows: [], metrics: {}, notice: '' })
-              }}
-            >
-              <Trash2 size={17} />
-            </button></>}
-          </div>
-          <div className="messages" ref={log} role="log">
-            {!s.rows.length && !waiting && !hearing && (
-              <div className="empty">
-                <i>
-                  <AudioLines size={26} />
-                </i>
-                <h3>What’s on your mind?</h3>
-                <p>Ask a question by voice or text.</p>
-                {[
-                  'Explain cloud computing simply',
-                  'Help me practise an interview',
-                ].map((t) => (
-                  <button key={t} onClick={() => bot.type(t)}>
-                    {t} ↗
-                  </button>
-                ))}
-              </div>
-            )}
-            {s.rows.map((row, i) => (
-              <div key={i} className={row.role}>
-                <small>{row.role === 'user' ? 'You' : 'Relay'}</small>
-                <p>{row.content}</p><Actions row={row} bot={bot} s={s} i={i}/>
-              </div>
-            ))}
-            {hearing && (
-              <div className="user">
-                <small>You</small>
-                <p>{s.partial || 'Listening…'}</p>
-              </div>
-            )}
-            {waiting && (
-              <div className="loading-reply" aria-label="Preparing reply">
-                <small>Relay</small>
-                <div className="skeleton" />
-                <div className="skeleton" />
-              </div>
-            )}
-          </div>
-          {s.notice && (
-            <p className="notice" role="alert">
-              {s.notice}
-            </p>
-          )}
-          <form onSubmit={submit}>
-            <input
-              aria-label="Message"
-              value={input}
-              maxLength={4000}
-              onChange={(e) => edit(e.target.value)}
-              placeholder="Type a message…"
-            />
-            <button aria-label="Send" disabled={!input.trim() || hearing || s.indexing}>
-              <ArrowUp size={19} />
-            </button>
-          </form>
-          <footer>
-            {s.mode === 'demo'
-              ? 'Demo uses sample text and a tone.'
-              : s.mic
-                  ? 'Microphone on · pauses end each turn'
-                  : 'Microphone off'}
-          </footer>
-        </article>
-      </section>
+        </div>
+        <form method="dialog" className="modal-backdrop">
+          <button>close</button>
+        </form>
+      </dialog>
     </main>
   )
 }

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useState, useCallback } from 'react'
 const origin = (
   import.meta.env.VITE_CHAT_URL ||
@@ -20,7 +21,7 @@ async function api(path = '', method = 'GET', body) {
   if (!response.ok) throw Error(value.detail || 'Request failed')
   return value
 }
-export function Workspace({ bot, s, reset }) {
+export function Workspace({ bot, s, reset, close, tools }) {
   const [list, setList] = useState([]),
     [filter, search] = useState(''),
     [busy, wait] = useState(false)
@@ -63,7 +64,11 @@ export function Workspace({ bot, s, reset }) {
             all.find((t) => t._id === localStorage.getItem('relay-current')) ||
             all.find((t) => !t.archived) ||
             (await api('', 'POST'))
-          if (alive) await open(target._id)
+          if (alive) {
+            await open(target._id)
+            if (!all.some((t) => t._id === target._id))
+              setList([target, ...all])
+          }
         }
       } catch (e) {
         fail(e)
@@ -93,114 +98,176 @@ export function Workspace({ bot, s, reset }) {
       await api(path, 'PATCH', fields)
       await open(c._id)
     })
+  const disabled = busy || s.phase !== 'Ready' || s.opening
+  const matches = list.filter((t) =>
+    t.title.toLowerCase().includes(filter.trim().toLowerCase()),
+  )
+  const groups = ['Current', 'Pinned', 'Recent', 'Archived']
+  const group = (t) =>
+    t._id === c?._id ? 0 : t.archived ? 3 : t.pinned ? 1 : 2
   return (
-    <fieldset
-      className="library"
-      disabled={busy || s.phase !== 'Ready' || s.opening}
-    >
-      <button
-        onClick={() => act(async () => open((await api('', 'POST'))._id))}
-      >
-        ＋ New chat
-      </button>
-      <details>
-        <summary>History</summary>
+    <>
+      <fieldset className="library" disabled={disabled}>
+        <button
+          className="btn btn-primary"
+          onClick={() =>
+            act(async () => {
+              search('')
+              await open((await api('', 'POST'))._id)
+              close()
+            })
+          }
+        >
+          ＋ New chat
+        </button>
         <input
           type="search"
-          placeholder="Search titles"
+          className="input input-sm"
+          aria-label="Search chats"
+          placeholder="Search chats"
           value={filter}
           onChange={(e) => search(e.target.value)}
         />
-        {[...list]
-          .sort((a, b) => Number(b.pinned) - Number(a.pinned))
-          .filter((t) => t.title.toLowerCase().includes(filter.toLowerCase()))
-          .map((t) => (
-            <button key={t._id} onClick={() => act(() => open(t._id))}>
-              {t.pinned ? '★ ' : ''}
-              {t.archived ? 'Archived · ' : ''}
-              {t.title}
-            </button>
-          ))}
-      </details>
-      {c && (
-        <details>
-          <summary>Manage</summary>
-          <button
-            onClick={() => {
-              const title = prompt('Chat title', c.title)
-              if (title) change({ title })
-            }}
-          >
-            Rename
-          </button>
-          <button onClick={() => change({ pinned: !c.pinned })}>
-            {c.pinned ? 'Unpin' : 'Pin'}
-          </button>
-          <button onClick={() => change({ archived: !c.archived })}>
-            {c.archived ? 'Restore' : 'Archive'}
-          </button>
-          <button
-            onClick={() =>
-              confirm('Delete conversation and its files?') &&
-              act(async () => {
-                await api(path, 'DELETE')
-                bot.set({ current: null, rows: [] })
-              })
-            }
-          >
-            Delete
-          </button>
-        </details>
-      )}
-      {c && (
-        <label>
-          ＋ File
-          <input
-            hidden
-            type="file"
-            accept=".pdf,.docx,.txt,.csv,.xlsx"
-            onChange={(e) => {
-              const file = e.target.files[0]
-              e.target.value = ''
-              if (file)
-                act(async () => {
-                  await api(
-                    path + '/documents?name=' + encodeURIComponent(file.name),
-                    'POST',
-                    file,
-                  )
-                  await open(c._id)
-                })
-            }}
-          />
-        </label>
-      )}
-      {busy && <span>Working…</span>}
-      {!!c?.files.length && (
-        <>
-          <button onClick={() => change({ grounded: !c.grounded })}>
-            {c.grounded ? 'Document mode' : 'General mode'}
-          </button>
-          {c.files.map((f) => (
-            <button
-              key={f._id}
-              title="Remove document"
-              onClick={() =>
-                confirm(
-                  'Remove file and clear citation previews? Existing chat text stays.',
-                ) &&
-                act(async () => {
-                  await api(path + '/documents/' + f._id, 'DELETE')
-                  await open(c._id)
-                })
-              }
-            >
-              {f.name} ×
-            </button>
-          ))}
-        </>
-      )}
-    </fieldset>
+        <nav aria-label="Conversations">
+          {!c && !s.notice && <div className="skeleton h-10" />}
+          {c && !matches.length && <p>No matching chats</p>}
+          {groups.map((title, n) => {
+            const chats = matches.filter((t) => group(t) === n)
+            if (!chats.length) return null
+            return (
+              <div key={title}>
+                <h3>{title}</h3>
+                {chats.map((t) => (
+                  <button
+                    className={
+                      'btn btn-ghost thread ' + (n === 0 ? 'chosen' : '')
+                    }
+                    title={t.title}
+                    aria-current={n === 0 ? 'page' : undefined}
+                    key={t._id}
+                    onClick={() =>
+                      act(async () => {
+                        await open(t._id)
+                        close()
+                      })
+                    }
+                  >
+                    <span>{t.title}</span>
+                    <small>
+                      {new Date(t.updated * 1000).toLocaleDateString('en-GB', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </small>
+                  </button>
+                ))}
+              </div>
+            )
+          })}
+        </nav>
+        <div
+          onClick={(e) => {
+            if (e.target.tagName === 'BUTTON')
+              e.currentTarget.querySelector('details').open = false
+          }}
+        >
+          {c && (
+            <details className="manage">
+              <summary className="btn btn-outline btn-sm">Manage</summary>
+              <button
+                onClick={() => {
+                  const title = prompt('Chat title', c.title)
+                  if (title) change({ title })
+                }}
+              >
+                Rename
+              </button>
+              <button onClick={() => change({ pinned: !c.pinned })}>
+                {c.pinned ? 'Unpin' : 'Pin'}
+              </button>
+              <button onClick={() => change({ archived: !c.archived })}>
+                {c.archived ? 'Restore' : 'Archive'}
+              </button>
+              <button
+                onClick={() =>
+                  confirm('Delete conversation and its files?') &&
+                  act(async () => {
+                    await api(path, 'DELETE')
+                    bot.set({ current: null, rows: [] })
+                  })
+                }
+              >
+                Delete
+              </button>
+            </details>
+          )}
+        </div>
+      </fieldset>
+      {tools &&
+        createPortal(
+          <fieldset className="files" disabled={disabled}>
+            {' '}
+            {c && (
+              <label
+                className="btn btn-ghost btn-sm"
+                aria-label="Attach document"
+              >
+                ＋ Attach
+                <input
+                  className="sr-only"
+                  type="file"
+                  accept=".pdf,.docx,.txt,.csv,.xlsx"
+                  onChange={(e) => {
+                    const file = e.target.files[0]
+                    e.target.value = ''
+                    if (file)
+                      act(async () => {
+                        await api(
+                          path +
+                            '/documents?name=' +
+                            encodeURIComponent(file.name),
+                          'POST',
+                          file,
+                        )
+                        await open(c._id)
+                      })
+                  }}
+                />
+              </label>
+            )}
+            {busy && <span className="loading loading-spinner loading-xs" />}
+            {!!c?.files.length && (
+              <>
+                <button
+                  className="btn btn-soft btn-sm"
+                  onClick={() => change({ grounded: !c.grounded })}
+                >
+                  {c.grounded ? 'Document mode' : 'General mode'}
+                </button>
+                {c.files.map((f) => (
+                  <button
+                    className="btn btn-soft btn-sm"
+                    key={f._id}
+                    title="Remove document"
+                    onClick={() =>
+                      confirm(
+                        'Remove file and clear citation previews? Existing chat text stays.',
+                      ) &&
+                      act(async () => {
+                        await api(path + '/documents/' + f._id, 'DELETE')
+                        await open(c._id)
+                      })
+                    }
+                  >
+                    {f.name} ×
+                  </button>
+                ))}
+              </>
+            )}
+          </fieldset>,
+          tools,
+        )}
+    </>
   )
 }
 export function Actions({ row, bot, s, i }) {

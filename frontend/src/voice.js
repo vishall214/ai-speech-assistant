@@ -80,7 +80,7 @@ export async function capture(events) {
       startOnLoad:true,getStream:async()=>stream,onFrameProcessed:frame})
     if(!vad.listening)throw Error('Silero could not start')
     events.diagnostics({vadReady:true})
-    return {stop}
+    return {stop,stream}
   }catch(error){
     stop(false)
     throw error
@@ -96,7 +96,10 @@ export class Player {
     return this.sources.size > 0
   }
   unlock() {
-    if (!this.ctx || this.ctx.state === 'closed') this.ctx = new AudioContext()
+    if (!this.ctx || this.ctx.state === 'closed') {
+      this.ctx = new AudioContext()
+      this.meter = this.ctx.createAnalyser()
+    }
     return this.ctx.resume()
   }
   clear() {
@@ -128,6 +131,7 @@ export class Player {
         const source = ctx.createBufferSource()
         source.buffer = buffer
         source.connect(ctx.destination)
+        source.connect(this.meter)
         const start = Math.max(ctx.currentTime + 0.012, this.next || 0)
         source.onended = () => this.sources.delete(source)
         source.start(start)

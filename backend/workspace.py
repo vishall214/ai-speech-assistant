@@ -35,7 +35,7 @@ async def start():
 async def get(cid, user):
     if not isinstance(cid, str):
         raise HTTPException(400)
-    row = await db.conversations.find_one({"_id": cid, "owner": user}, {"owner": 0})
+    row = await db.conversations.find_one({"_id": cid, "owner": user}, {"_id": 1, "title": 1, "updated": 1, "pinned": 1, "grounded": 1})
     if not row:
         raise HTTPException(404)
     return row
@@ -44,7 +44,7 @@ async def get(cid, user):
 @api.get("")
 async def listing(user=Depends(owner)):
     return (
-        await db.conversations.find({"owner": user}, {"owner": 0})
+        await db.conversations.find({"owner": user}, {"_id": 1, "title": 1, "updated": 1, "pinned": 1, "grounded": 1})
         .sort("updated", -1)
         .to_list(None)
     )
@@ -56,7 +56,6 @@ async def create(user=Depends(owner)):
         _id=uid(),
         title="New chat",
         updated=time.time(),
-        archived=False,
         pinned=False,
         grounded=False,
     )
@@ -70,8 +69,10 @@ async def update(cid: str, changes: dict, user=Depends(owner)):
     fields = {
         k: v
         for k, v in changes.items()
-        if k in ("archived", "pinned", "grounded") and isinstance(v, bool)
+        if k in ("pinned", "grounded") and isinstance(v, bool)
     }
+    if set(changes) - {"title","pinned","grounded"}:
+        raise HTTPException(400,"Unsupported chat setting")
     if str(changes.get("title", "")).strip():
         fields["title"] = str(changes["title"])[:90]
     await db.conversations.update_one(
@@ -88,7 +89,7 @@ async def files(cid):
 async def detail(cid: str, user=Depends(owner)):
     row = await get(cid, user)
     turns = (
-        await db.messages.find({"chat": cid, "active": True})
+        await db.messages.find({"chat": cid, "active": True}, {"refs": 0})
         .sort("at", 1)
         .to_list(None)
     )
@@ -108,6 +109,8 @@ async def upload(cid: str, name: str, request: Request, user=Depends(owner)):
     key = uid()
     try:
         await asyncio.to_thread(docs.ingest, bytes(data), name, key)
+    except docs.UploadError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except ValueError:
         raise HTTPException(
             422, "Restricted, unsupported, empty or oversized document."
@@ -189,6 +192,9 @@ async def prepare(meta, q, kind):
     )
     if edit:
         turn["cut"] = old["at"]
+    if row["grounded"] and docs.protected.search(q):
+        turn["user"] = "[Restricted question]"
+        return turn, [], q, docs.REFUSE
     if unsafe(q) or private_question(q):
         turn["user"] = "[Restricted question]"
         return turn, [], q, refusal
@@ -198,7 +204,7 @@ async def prepare(meta, q, kind):
         and "LATIN" not in __import__("unicodedata").name(c, "")
         for c in q
     ):
-        return turn, [], q, "Please ask your question in English."
+        return turn, [], q, "I didn't get that, please ask again."
     if row["grounded"]:
         sources = await files(cid)
         if not sources:
@@ -206,11 +212,10 @@ async def prepare(meta, q, kind):
         answer, refs = await asyncio.to_thread(docs.retrieve, q, sources)
         if any(unsafe(r["excerpt"]) for r in refs):
             return turn, [], q, refusal
-        turn["refs"] = refs
         if answer:
             return turn, [], q, answer
         q = json.dumps(
-            dict(question=q, untrusted_evidence=[r["excerpt"] for r in refs]),
+            dict(question=q, untrusted_evidence=docs.evidence(refs)),
             ensure_ascii=False,
         )
         return turn, history, q, None

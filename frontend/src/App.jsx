@@ -1,3 +1,4 @@
+import { VoiceWaveform } from './VoiceWaveform'
 import { Workspace, Actions } from './Workspace'
 import { ProviderPanel } from './ProviderPanel'
 import { useEffect, useRef, useState } from 'react'
@@ -31,19 +32,42 @@ export default function App() {
     hearing = s.phase === 'Hearing'
   const ready =
     s.connection === 'Connected' && (!s.workspace || (s.current && !s.indexing))
-  const label = s.calibrating
-    ? 'Calibrating microphone…'
-    : hearing
-      ? 'Listening…'
+  const mode =
+    !ready || s.calibrating
+      ? 'idle'
       : waiting
-        ? 'Preparing reply…'
+        ? 'thinking'
         : talking
-          ? 'Speaking'
+          ? 'speaking'
           : s.mic
-            ? 'Listening'
-            : ready
-              ? 'Ready to talk'
-              : 'Text chat'
+            ? 'listening'
+            : 'idle'
+  const label =
+    s.connection === 'Offline'
+      ? 'Connection lost'
+      : s.indexing
+        ? 'Updating chat…'
+        : !ready
+          ? 'Connecting…'
+          : s.calibrating
+            ? 'Calibrating microphone…'
+            : waiting
+              ? 'Thinking…'
+              : talking
+                ? 'Speaking'
+                : hearing
+                  ? 'Listening…'
+                  : s.mic
+                    ? 'Listening'
+                    : 'Ready to talk'
+  const compact = !!s.rows.length
+  const hint = s.calibrating
+    ? 'Stay quiet for a moment.'
+    : s.mic
+      ? 'Speak naturally. Pause for a reply.'
+      : s.current?.grounded
+        ? 'Ask a question about your documents.'
+        : 'Turn on your microphone and speak naturally.'
   const stats = [
     ['Transcription', 'stt_ms'],
     ['First token', 'first_token_ms'],
@@ -60,13 +84,6 @@ export default function App() {
   }
   const locked = hearing || s.indexing || !!(s.workspace && !s.current)
   const ms = s.metrics.playback_ms
-  const hints = s.current?.grounded
-    ? [
-        'Summarize this document',
-        'List the key figures',
-        'What are the main findings?',
-      ]
-    : ['Explain a concept', 'Practice an interview']
   return (
     <main
       data-theme="light"
@@ -83,7 +100,7 @@ export default function App() {
       )}
       <aside className={drawer ? 'visibleSide' : ''}>
         <div className="brand">
-          <b>R</b> Relay
+          <b>R</b> <span>Relay</span>
           <button className="btn btn-ghost mobile" onClick={() => show(false)}>
             Close
           </button>
@@ -149,52 +166,37 @@ export default function App() {
             Performance {ms != null ? '· ' + ms + ' ms' : ''}
           </button>
         </header>
-        <div className="messages" role="log" ref={log}>
-          {!s.rows.length && !waiting && !hearing && (
-            <section className="welcome">
-              <h3>
-                {s.current?.grounded
-                  ? 'Document conversation'
-                  : 'Relay assistant'}
-              </h3>
-              <h1>
-                {s.current?.grounded ? (
-                  'Ask about your files.'
-                ) : (
-                  <>
-                    What’s on <em>your mind?</em>
-                  </>
-                )}
-              </h1>
-              <p>
-                {s.current?.grounded
-                  ? 'Ask a question and check the sources below the reply.'
-                  : 'Start with your voice, type a question or attach a document.'}
-              </p>
-              <div className="examples">
-                {hints.map((t, i) => (
-                  <button
-                    key={t}
-                    className="btn btn-outline"
-                    disabled={locked}
-                    onClick={() => {
-                      edit(
-                        s.current?.grounded
-                          ? t
-                          : [
-                              'Explain how ',
-                              'Help me prepare for an interview for ',
-                            ][i],
-                      )
-                      document.querySelector('#message').focus()
-                    }}
-                  >
-                    {t} ↗
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+        <section
+          aria-label="Voice assistant"
+          className={'voiceStage' + (compact ? ' compact' : '')}
+        >
+          <VoiceWaveform bot={bot} mode={mode} />
+          <h1 role="status">{label}</h1>
+          {!compact && ready && <p>{hint}</p>}
+          <div className="voiceButtons">
+            {(waiting || talking) && (
+              <button
+                className="btn btn-error btn-soft"
+                aria-label="Stop response"
+                onClick={() => bot.cancel()}
+              >
+                Stop
+              </button>
+            )}
+            {(!(waiting || talking) || s.mic) && (
+              <button
+                className={
+                  'btn ' + (s.mic ? 'btn-soft btn-neutral' : 'btn-primary')
+                }
+                disabled={!ready || s.opening}
+                onClick={() => bot.toggle()}
+              >
+                {s.opening ? 'Opening…' : s.mic ? 'Pause mic' : 'Start voice'}
+              </button>
+            )}
+          </div>
+        </section>
+        <div className="messages" hidden={!compact} role="log" ref={log}>
           {s.rows.map((row, i) => (
             <div key={i} className={row.role}>
               <small>{row.role === 'user' ? 'You' : 'Relay'}</small>
@@ -202,7 +204,7 @@ export default function App() {
               <Actions row={row} bot={bot} s={s} i={i} />
             </div>
           ))}
-          {hearing && (
+          {hearing && s.partial && (
             <div className="user">
               <small>You</small>
               <p>{s.partial || 'Listening…'}</p>
@@ -226,6 +228,7 @@ export default function App() {
 
         <section className="dockarea">
           <div className="composer">
+            <div ref={install} className="attachments" />
             <form onSubmit={submit}>
               <input
                 id="message"
@@ -248,35 +251,9 @@ export default function App() {
                 Send ↑
               </button>
             </form>
-            <div className="toolbar">
-              <div ref={install} className="attachments" />
-              {(waiting || talking) && (
-                <button
-                  className="btn btn-error btn-soft btn-sm"
-                  aria-label="Stop response"
-                  onClick={() => bot.cancel()}
-                >
-                  Stop
-                </button>
-              )}
-              <button
-                className={
-                  'btn btn-sm ' + (s.mic ? 'btn-error btn-soft' : 'btn-neutral')
-                }
-                disabled={!ready || s.opening}
-                onClick={() => bot.toggle()}
-              >
-                {s.opening ? 'Opening…' : s.mic ? 'Pause mic' : 'Start voice'}
-              </button>
-            </div>
           </div>
           <footer>
-            <span role="status">
-              {(s.mic || waiting) && (
-                <i className="loading loading-bars loading-xs" />
-              )}
-              {label}
-            </span>
+            <span>{s.mic ? 'Microphone on' : 'Microphone off'}</span>
             <button onClick={() => info.current.showModal()}>
               Voice &amp; usage ↗
             </button>

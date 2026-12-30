@@ -48,10 +48,10 @@ class Router:
         ):
             raise ValueError("Check STT_PROVIDER and TTS_PROVIDER")
         self.fallback = enabled("GEMINI_FALLBACK_ENABLED") and bool(os.getenv("GEMINI_API_KEY","").strip())
-        self.name = os.getenv("WHISPER_MODEL") or "base"
-        if self.name not in ("base", "small"):
-            raise ValueError("Choose base or small")
-        self.language = os.getenv("WHISPER_LANGUAGE", "auto")
+        self.name = os.getenv("RELAY_ENGLISH_MODEL") or "tiny.en"
+        if self.name not in ("tiny.en","base.en","base","small"):
+            raise ValueError("Invalid RELAY_ENGLISH_MODEL")
+        self.language = "en"
         self.whisper = self.voice = None
         self.stt_error = None
         self.tts_error = None
@@ -87,6 +87,8 @@ class Router:
         from piper_tts import PiperVoice, SynthesisConfig
 
         voice = os.getenv("PIPER_VOICE") or "en_US-lessac-medium"
+        if not voice.startswith("en_"):
+            raise ValueError("Choose an English Piper voice")
         path = root / (os.getenv("PIPER_MODEL_PATH") or f"models/piper/{voice}.onnx")
         config = root / (os.getenv("PIPER_CONFIG_PATH") or str(path) + ".json")
         self.synth = SynthesisConfig(
@@ -129,6 +131,7 @@ class Router:
             stt=self.stt,
             tts=self.tts,
             model=self.name,
+            language=self.language,
             whisper_ready=self.whisper is not None,
             piper_ready=self.voice is not None,
             gemini_fallback=self.fallback and bool(os.getenv("GEMINI_API_KEY")),
@@ -171,7 +174,7 @@ class Router:
         try:
             segments, _ = self.whisper.transcribe(
                 x,
-                language=None if self.language == "auto" else self.language,
+                language="en", task="transcribe",
                 beam_size=int(os.getenv("WHISPER_BEAM_SIZE", "1")),
                 temperature=0,
                 condition_on_previous_text=False,

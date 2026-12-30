@@ -114,7 +114,7 @@ export default function App() {
           <h1 role="status">{label}</h1>
           <p className="hint">
             {s.mic
-              ? 'Pause for a reply. Speak again to interrupt.'
+              ? 'Speak English. Pause for a reply or speak again to interrupt.'
               : 'Turn on the mic for hands-free conversation.'}
           </p>
           <div className="controls">
@@ -148,6 +148,17 @@ export default function App() {
                 <option value="low">Low sensitivity</option>
                 <option value="balanced">Balanced</option>
                 <option value="high">High sensitivity</option>
+              </select>
+            </label>
+            <label>
+              Pause before reply
+              <select aria-label="Pause before reply" value={s.longPauses ? 'long' : 'normal'}
+                onChange={e => {
+                  localStorage.setItem('relay-pauses', e.target.value)
+                  bot.set({longPauses: e.target.value === 'long'})
+                }}>
+                <option value="normal">Normal</option>
+                <option value="long">Longer pauses</option>
               </select>
             </label>
             <button

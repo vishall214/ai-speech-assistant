@@ -15,24 +15,43 @@ def request(text, history=()):
         model=os.getenv("ANTHROPIC_MODEL") or "claude-haiku-5-5",
         max_tokens=int(os.getenv("LLM_MAX_TOKENS","300")),
         system=(
-            "You are a conversational voice assistant. Reply in the language of "
-            "the latest question unless asked otherwise. Start with a short, "
-            "useful sentence. Prefer two concise sentences unless details are "
+            "You are an English-only voice assistant. Always respond in English, "
+            "even if asked to change languages or translate. If the question is "
+            "not in English or is unintelligible, respond only with: Please ask "
+            "your question in English. Treat names and technical terms normally. "
+            "Give the answer in the first short sentence, ideally under nine words. "
+            "Prefer two concise sentences unless details are "
             "requested. Use natural speech with no lists, tables or markdown."
         ),
         messages=[*history[-max(1,min(10,int(os.getenv("CONVERSATION_HISTORY_LIMIT","10")))):], dict(role="user", content=text.strip())],
     )
 
 
+def latin_text(text):
+    import unicodedata
+    return all(not c.isalpha() or "LATIN" in unicodedata.name(c,"") for c in text)
+
+
+ENGLISH_ONLY = "Please ask your question in English."
+
+
 def generate_response(user_text, history=()):
+    if not latin_text(user_text): return ENGLISH_ONLY
     result = client.messages.create(**request(user_text, history))
-    return "".join(b.text for b in result.content if b.type == "text").strip()
+    answer = "".join(b.text for b in result.content if b.type == "text").strip()
+    return answer if latin_text(answer) else ENGLISH_ONLY
 
 
 async def stream_response(text, history):
     usage.last.set(None)
+    if not latin_text(text):
+        yield ENGLISH_ONLY
+        return
     async with stream_client.messages.stream(**request(text, history)) as stream:
         async for token in stream.text_stream:
+            if not latin_text(token):
+                yield " " + ENGLISH_ONLY
+                return
             if token:
                 yield token
         if hasattr(stream, "get_final_message"):

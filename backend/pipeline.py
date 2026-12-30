@@ -122,6 +122,7 @@ async def respond(text, history, emit, start, metrics):
 
     async def produce():
         pending = ""
+        first_phrase = True
         try:
             async for token in stream_response(text, history):
                 metrics.setdefault("first_token_ms", elapsed(llm_start))
@@ -130,7 +131,8 @@ async def respond(text, history, emit, start, metrics):
                 if (
                     len(pending.strip()) >= 12
                     and re.search(r"[.!?。！？।]\s*$", pending)
-                ) or len(pending) > 165:
+                ) or (first_phrase and len(pending.strip()) >= 28
+                      and re.search(r"[,;:]\s+$", pending)) or len(pending) > 165:
                     cut = (
                         len(pending)
                         if len(pending) <= 165
@@ -138,6 +140,7 @@ async def respond(text, history, emit, start, metrics):
                     )
                     if cut > 0:
                         queue.put_nowait(pending[:cut])
+                        first_phrase = False
                         pending = pending[cut:]
             if pending.strip():
                 queue.put_nowait(pending)

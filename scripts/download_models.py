@@ -4,7 +4,7 @@ import argparse, hashlib, json, pathlib, urllib.request, tempfile, shutil
 
 root = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-parser.add_argument("--model", choices=["base", "small"], default="base")
+parser.add_argument("--model", choices=["base","small","tiny.en","base.en"], default="tiny.en")
 args = parser.parse_args()
 
 

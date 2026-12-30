@@ -8,7 +8,7 @@ export function ProviderPanel({ s }) {
       {s.mode === 'team' && p && (
         <>
           <p>
-            STT · {s.lastStt || p.stt}{' '}
+            English · STT · {s.lastStt || p.stt}{' '}
             {p.stt === 'faster_whisper' &&
               (p.whisper_ready ? p.model : '(not loaded)')}
           </p>

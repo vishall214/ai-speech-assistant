@@ -26,6 +26,7 @@ export class Session {
     speechProbability: 0,
     noiseFloor: null,
     vadReady: false,
+    longPauses: localStorage.getItem('relay-pauses') === 'long',
     micPreset: 'balanced',
   }
   constructor(render) {
@@ -300,6 +301,7 @@ export class Session {
         calibrate: (value) => {
           if (token === this.micToken) this.set({ calibrating: value })
         },
+        longPauses: () => this.state.longPauses,
         preset: () => this.state.micPreset,
         diagnostics: changes => { if (token === this.micToken) this.set(changes) },
         playing: () => this.player.busy,

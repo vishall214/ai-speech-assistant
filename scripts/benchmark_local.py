@@ -6,13 +6,13 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "ai-layer"))
 parser = argparse.ArgumentParser()
-parser.add_argument("--model", choices=["base", "small"], default="base")
+parser.add_argument("--model", choices=["base","small","tiny.en","base.en"], default="tiny.en")
 parser.add_argument("--runs", type=int, default=3)
 args = parser.parse_args()
 os.environ.update(
     STT_PROVIDER="faster_whisper",
     TTS_PROVIDER="piper",
-    WHISPER_MODEL=args.model,
+    RELAY_ENGLISH_MODEL=args.model,
     GEMINI_FALLBACK_ENABLED="false",
 )
 from local_speech import Router

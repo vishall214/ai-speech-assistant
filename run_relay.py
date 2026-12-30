@@ -27,7 +27,7 @@ def main():
     if os.getenv("GEMINI_FALLBACK_ENABLED","false").lower() in ("true","1","yes"):
         settings.required("GEMINI_API_KEY")
         from google import genai
-    model = os.getenv("WHISPER_MODEL") or "base"
+    model = os.getenv("RELAY_ENGLISH_MODEL") or "tiny.en"
     run("scripts/download_models.py","--model",model)
     with ExitStack() as stack:
         def start(*args):

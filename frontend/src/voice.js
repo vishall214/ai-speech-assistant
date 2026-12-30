@@ -62,7 +62,7 @@ export async function capture(events) {
     events.chunk(pcm)
     duration+=ms
     quiet=p<Math.max(.15,speech+shift-.22)?quiet+ms:0
-    if(quiet>=silence || duration>=59000){
+    if(quiet>=(events.longPauses() ? Math.max(silence, 850) : silence) || duration>=59000){
       active=false
       events.end(quiet)
       quiet=0

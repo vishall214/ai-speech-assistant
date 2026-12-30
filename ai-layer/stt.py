@@ -176,7 +176,7 @@ def request(audio, mime):
         model=os.getenv("GEMINI_STT_MODEL") or "gemini-transcribe-1",
         contents=[types.Part.from_bytes(data=audio, mime_type=mime)],
         config=types.GenerateContentConfig(
-            audio_transcription_config=types.AudioTranscriptionConfig(mode="VERBATIM")
+            audio_transcription_config=types.AudioTranscriptionConfig(mode="VERBATIM", language_codes=["en-US"])
         ),
     )
 

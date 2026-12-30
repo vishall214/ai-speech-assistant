@@ -98,7 +98,16 @@ export class Session {
     ws?.close()
     this.player.close()
   }
+  bindWorkspace(key,refresh){this.key=key;this.refresh=refresh}
+  editTurn(id){this.editId=id}
+  context(){
+    return this.state.current ? {workspace:this.key,chat:this.state.current._id,edit:this.editId} : {}
+  }
   send(type, fields = {}) {
+    if(type==='audio_start'||type==='text_message'){
+      fields.context=this.context()
+      this.editId=null
+    }
     if (this.ws?.readyState === 1)
       this.ws.send(JSON.stringify({ type, request_id: this.number, ...fields }))
   }
@@ -130,6 +139,7 @@ export class Session {
     }, 75000)
   }
   async type(text) {
+    if(this.state.workspace && (!this.state.current||this.state.indexing))return
     if (!text.trim() || this.state.phase === 'Hearing') return
     this.begin()
     const history = this.history(),
@@ -151,13 +161,17 @@ export class Session {
         method: 'POST',
         signal: this.http.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text.trim(), history }),
+        body: JSON.stringify({ message: text.trim(), context:this.context(), history }),
       })
       if (!r.ok) throw Error()
       const usage = r.headers.get('X-Relay-Usage')
       if (usage) this.bill(JSON.parse(usage))
       const answer = await r.text()
-      if (id === this.number) this.add('assistant', answer)
+      if (id === this.number) {
+        this.add('assistant',answer)
+        this.editId=null
+        this.refresh?.()
+      }
     } catch {
       if (id === this.number)
         this.set({ notice: 'Text chat unavailable. Check your backend.' })
@@ -175,7 +189,10 @@ export class Session {
     if (last?.role === 'assistant' && last.id === this.number) {
       rows[rows.length - 1] = { ...last, content: last.content + text }
       this.set({ rows })
-    } else this.add('assistant', text)
+    } else {
+      this.add('assistant', text)
+      if(this.meta?.id===this.number)this.set({rows:this.state.rows.map(r=>r.id===this.number && r.role==='assistant'?{...r,...this.meta}:r)})
+    }
     if (!this.answered && !this.failed) {
       this.set({
         metrics: {
@@ -212,7 +229,7 @@ export class Session {
       }, 15000)
       this.set({
         connection: 'Connected',
-        mode: p.mode,
+        mode: p.mode, workspace:p.workspace,
         providers: p.providers,
 
         notice: '',
@@ -253,6 +270,12 @@ export class Session {
         this.fallback()
         break
       case 'assistant_done':
+        if(p.saved){
+          this.meta={id:this.number,turn:p.saved,refs:p.refs}
+          this.editId=null
+          this.set({saved:p.saved, rows:this.state.rows.map(r=>r.id===this.number?{...r,turn:p.saved,refs:r.role==='assistant'?p.refs:[]}:r)})
+          this.refresh?.()
+        }
         this.done = true
         if (!this.failed && !this.player.ctx) {
           this.fallback()

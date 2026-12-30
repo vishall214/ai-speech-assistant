@@ -23,7 +23,7 @@ def main():
                 sock.bind(("127.0.0.1",port))
             except OSError:
                 raise SystemExit(f"Port {port} unavailable. Stop the old server and retry.")
-    os.environ.update(RELAY_OFFLINE_TEST="0", AI_MODE="team", STT_PROVIDER="faster_whisper", TTS_PROVIDER="piper")
+    os.environ.update(RELAY_WORKSPACE="1", RELAY_OFFLINE_TEST="0", AI_MODE="team", STT_PROVIDER="faster_whisper", TTS_PROVIDER="piper")
     if os.getenv("GEMINI_FALLBACK_ENABLED","false").lower() in ("true","1","yes"):
         settings.required("GEMINI_API_KEY")
         from google import genai

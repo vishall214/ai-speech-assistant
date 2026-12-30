@@ -1,3 +1,4 @@
+import {Workspace,Actions} from './Workspace'
 import { ProviderPanel } from './ProviderPanel'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -40,7 +41,7 @@ export default function App() {
   const waiting = s.phase === 'Thinking',
     talking = s.phase === 'Speaking',
     hearing = s.phase === 'Hearing'
-  const ready = s.connection === 'Connected'
+  const ready = s.connection === 'Connected' && (!s.workspace || (s.current && !s.indexing))
   const label = s.calibrating
     ? 'Calibrating microphone…'
     : hearing
@@ -91,7 +92,7 @@ export default function App() {
           )}
         </div>
       </header>
-      <section className="workspace">
+      {s.workspace && <Workspace bot={bot} s={s} reset={edit}/>}<section className="workspace">
         <aside>
           <div className="eyebrow">
             <Headphones size={16} /> VOICE STUDIO
@@ -206,7 +207,8 @@ export default function App() {
         </aside>
         <article>
           <div className="title">
-            <h2>Conversation</h2>
+            <h2>{s.current?.title || "Conversation"}</h2>
+            {!s.workspace && <>
             <button
               aria-label="Clear conversation"
               disabled={hearing || !s.rows.length}
@@ -216,7 +218,7 @@ export default function App() {
               }}
             >
               <Trash2 size={17} />
-            </button>
+            </button></>}
           </div>
           <div className="messages" ref={log} role="log">
             {!s.rows.length && !waiting && !hearing && (
@@ -239,7 +241,7 @@ export default function App() {
             {s.rows.map((row, i) => (
               <div key={i} className={row.role}>
                 <small>{row.role === 'user' ? 'You' : 'Relay'}</small>
-                <p>{row.content}</p>
+                <p>{row.content}</p><Actions row={row} bot={bot} s={s} i={i}/>
               </div>
             ))}
             {hearing && (
@@ -269,7 +271,7 @@ export default function App() {
               onChange={(e) => edit(e.target.value)}
               placeholder="Type a message…"
             />
-            <button aria-label="Send" disabled={!input.trim() || hearing}>
+            <button aria-label="Send" disabled={!input.trim() || hearing || s.indexing}>
               <ArrowUp size={19} />
             </button>
           </form>

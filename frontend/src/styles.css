@@ -477,3 +477,16 @@ footer {
     animation: none !important;
   }
 }
+.library{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin:0 0 14px;min-width:0;color:#403890;font-size:14px}
+.library button,.library label,.library summary{background:#fff;border:1px solid #dedff1;border-radius:12px;cursor:pointer;padding:8px 13px;max-width:100%;overflow-wrap:anywhere}
+.library details[open]{max-height:180px;overflow:auto;max-width:100%}
+.library details button,.library input{display:block;width:100%;text-align:left;margin-top:4px;padding:7px}
+.actions{font-size:12px;overflow-wrap:anywhere}
+.actions button{padding:5px 12px 0 0;opacity:.8}
+.actions summary{cursor:pointer;padding:4px 0}
+.title h2{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.library details,.actions details{margin:0;padding:0;color:#514889;border:0}
+.actions{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:5px}
+.actions details{flex-basis:100%;white-space:pre-wrap}
+.library button:hover,.library summary:hover,.library label:hover{background:#eeebff}
+.library:disabled{opacity:.65}

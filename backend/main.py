@@ -16,16 +16,20 @@ backend_dir = Path(__file__).resolve().parent
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 import pipeline as ai
+import workspace as store
+persistent=os.getenv("RELAY_WORKSPACE")=="1"
 from contextlib import asynccontextmanager
 
 
 @asynccontextmanager
 async def lifespan(app):
+    if persistent:await store.start()
     if ai.router:
         await ai.router.startup()
     try:
         yield
     finally:
+        if persistent:await store.client.close()
         if ai.router:
             ai.router.close()
 
@@ -35,6 +39,7 @@ def providers():
 
 
 app = FastAPI(lifespan=lifespan)
+if persistent:app.include_router(store.api)
 origin = os.getenv("FRONTEND_ORIGIN") or "http://localhost:5173"
 origins = [
     item.strip()
@@ -50,8 +55,8 @@ if "http://127.0.0.1:5173" not in origins:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"], expose_headers=["X-Relay-Usage"],
+    allow_methods=["GET", "POST","DELETE","PATCH"],
+    allow_headers=["Content-Type","X-Workspace"], expose_headers=["X-Relay-Usage"],
 )
 
 
@@ -61,6 +66,7 @@ class Entry(BaseModel):
 
 
 class Chat(BaseModel):
+    context: dict = {}
     message: str = Field(min_length=1, max_length=4000, pattern=r"\S")
     history: list[Entry] = Field(default_factory=list, max_length=10)
 
@@ -70,7 +76,7 @@ class Chat(BaseModel):
 async def health():
     p = providers()
     ready = ai.mode == "team" and p["whisper_ready"] and p["piper_ready"]
-    return dict(status="ok" if ready else ("test" if ai.mode=="demo" else "degraded"), mode=ai.mode, providers=p)
+    return dict(workspace=persistent,status="ok" if ready else ("test" if ai.mode=="demo" else "degraded"), mode=ai.mode, providers=p)
 
 
 
@@ -78,12 +84,19 @@ async def health():
 @app.post("/api/chat", response_class=PlainTextResponse)
 async def chat(body: Chat, response: Response):
     try:
+        if persistent:
+            turn,h,q,fixed=await store.prepare(body.context,body.message,"text")
+            answer=fixed or await ai.chat(q,h)
+            if not fixed and store.unsafe(answer):answer=store.refusal
+            await store.save(turn,answer,{})
+            return answer
         answer = await ai.chat(
             body.message.strip(), [item.model_dump() for item in body.history]
         )
         if ai.router and ai.usage.last.get():
             response.headers["X-Relay-Usage"] = json.dumps(ai.usage.last.get())
         return answer
+    except HTTPException:raise
     except Exception as exc:
         ai.failure("HTTP chat", exc)
         raise HTTPException(502, "AI service unavailable") from None
@@ -93,6 +106,7 @@ class Turn:
     def __init__(self, socket, number, msg, previous):
         self.ws, self.number = socket, number
         self.rid = msg.get("request_id")
+        self.meta=msg.get("context",{})
         self.history = previous[:]
         if "history" in msg:
             items = TypeAdapter(list[Entry]).validate_python(msg["history"])
@@ -124,11 +138,16 @@ class Turn:
         start = perf_counter()
         metrics = {}
         reply = []
+        record=None
+        kind_in="voice" if isinstance(value,bytes) else "text"
 
         async def emit(kind, **data):
             if kind == "assistant_text":
                 reply.append(data["text"])
             if kind == "assistant_done":
+                if record:
+                    await store.save(record,"".join(reply),data.get("usage",{}))
+                    data.update(refs=record["refs"],saved=record["_id"])
                 previous[:] = [
                     *self.history,
                     dict(role="user", content=value[:4000]),
@@ -160,7 +179,11 @@ class Turn:
                         ),
                     )
                 stage = "Response"
-                await ai.respond(value, self.history, emit, start, metrics)
+                fixed=None
+                question=value
+                if persistent:
+                    record,self.history,question,fixed=await store.prepare(self.meta,value,kind_in)
+                await ai.respond(question, self.history, emit, start, metrics,fixed)
         except Exception as exc:
             ai.failure(stage, exc)
             code = getattr(exc, "code", None)
@@ -242,7 +265,7 @@ async def voice(ws: WebSocket):
                     mime = msg.get("mime_type", "audio/webm")
                     await ws.send_json(
                         dict(
-                            type="session_ready",
+                            type="session_ready",workspace=persistent,
                             mode=ai.mode,
 
                             providers=providers(),

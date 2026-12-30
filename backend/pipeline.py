@@ -114,7 +114,26 @@ async def timed_speech(text):
                 yield part
 
 
-async def respond(text, history, emit, start, metrics):
+async def guarded(text,history,fixed):
+    import workspace
+    if fixed:
+        yield fixed
+        return
+    if os.getenv("RELAY_WORKSPACE")!="1":
+        async for token in stream_response(text,history):yield token
+        return
+    buf=""
+    async for token in stream_response(text,history):
+        buf+=token
+        if workspace.unsafe(buf):
+            yield workspace.refusal
+            return
+        if not text.startswith('{"question"') and re.search(r'[.!?]\s*$',buf):
+            yield buf
+            buf=""
+    if buf:yield buf
+
+async def respond(text, history, emit, start, metrics, fixed=None):
     """Overlap model generation and synthesis. One ordered audio worker per turn."""
     queue = asyncio.Queue()
     llm_start = perf_counter()
@@ -124,7 +143,7 @@ async def respond(text, history, emit, start, metrics):
         pending = ""
         first_phrase = True
         try:
-            async for token in stream_response(text, history):
+            async for token in guarded(text,history,fixed):
                 metrics.setdefault("first_token_ms", elapsed(llm_start))
                 pending += token
                 # Prefer punctuation, but limit how long a run-on sentence can delay TTS.

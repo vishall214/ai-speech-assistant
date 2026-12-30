@@ -10,3 +10,5 @@ dist/
 __pycache__/
 *.pyc
 /frontend/public/relay-vad/
+
+/storage/

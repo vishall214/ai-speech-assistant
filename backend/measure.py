@@ -17,8 +17,9 @@ with wave.open(str(sample)) as file:
     pcm = file.readframes(file.getnframes())
 with connect("ws://127.0.0.1:8000/ws/voice", max_size=16 * 1024 * 1024) as ws:
 
+    context={}
     def send(event):
-        ws.send(json.dumps(dict(type=event)))
+        ws.send(json.dumps(dict(type=event,context=context)))
 
     send("start_session")
     hello = json.loads(ws.recv(timeout=10))
@@ -34,6 +35,13 @@ with connect("ws://127.0.0.1:8000/ws/voice", max_size=16 * 1024 * 1024) as ws:
         )
         if input("Continue? Type yes: ").lower() != "yes":
             raise SystemExit("Cancelled")
+    if hello.get("workspace"):
+        import secrets, httpx
+        token=secrets.token_hex(32)
+        client=httpx.Client(base_url="http://127.0.0.1:8000",headers={"X-Workspace":token})
+        context=dict(workspace=token,chat=client.post("/api/chats").raise_for_status().json()["_id"])
+        import atexit
+        atexit.register(client.delete,"/api/chats/"+context["chat"])
     send("audio_start")
     for i in range(0, len(pcm), 640):
         ws.send(pcm[i : i + 640])

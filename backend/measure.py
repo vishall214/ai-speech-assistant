@@ -7,7 +7,7 @@ from websockets.sync.client import connect
 sample = (
     Path(sys.argv[1])
     if len(sys.argv) > 1
-    else Path(__file__).resolve().parents[1] / "ai-layer" / "sample-question.wav"
+    else Path(__file__).resolve().parents[1] / "frontend" / "public" / "test-speech.wav"
 )
 with wave.open(str(sample)) as file:
     if file.getparams()[:3] != (1, 2, 16000):

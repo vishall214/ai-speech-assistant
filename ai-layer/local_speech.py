@@ -47,7 +47,7 @@ class Router:
             "gemini",
         ):
             raise ValueError("Check STT_PROVIDER and TTS_PROVIDER")
-        self.fallback = enabled("GEMINI_FALLBACK_ENABLED")
+        self.fallback = enabled("GEMINI_FALLBACK_ENABLED") and bool(os.getenv("GEMINI_API_KEY","").strip())
         self.name = os.getenv("WHISPER_MODEL") or "base"
         if self.name not in ("base", "small"):
             raise ValueError("Choose base or small")

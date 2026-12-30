@@ -1,66 +1,32 @@
-# Relay | Real-time speech assistant
+# Relay for Windows
 
-A revision of ai-speech-assistant-main (2).zip. The React, FastAPI and AI folders stay separate. The existing task documents are the original briefs. Use this guide for the updated implementation.
+Use the included Start-Relay.cmd from the project root. It reuses .venv or creates one with py -3.11, installs core dependencies, verifies the local models and runs the prebuilt frontend and FastAPI on loopback. Python 3.11 x64 is recommended. The first run needs internet for Python packages and about 203 MiB of model files. Existing matching models are reused. A checksum mismatch stops setup without overwriting the file. Move that file aside, then retry.
 
-## Install safely on Windows
+## Settings
 
-Use a new folder to try this version. Keep the previous working tree as a backup. The ZIP is complete. The separate Git patch is an alternative for the exact original revision. Do not use both methods. Before using the patch, commit or back up your changes, then run these in the repository root (adjust the download path).
+Keep your existing backend/.env. For a new folder, copy backend/.env.example to backend/.env and supply ANTHROPIC_API_KEY and a valid ANTHROPIC_MODEL for your account. Never put keys in frontend files. Process values have priority over backend/.env, followed by ai-layer/.env. Keep a single source for credentials. Old AI_MODE=demo settings no longer activate test responses. The launcher selects local recognition and synthesis. Only the offline test harness sets RELAY_OFFLINE_TEST=1.
 
-~~~powershell
-git status --short
-git apply --check "$HOME\Downloads\relay-changes.patch"
-# Only if the check succeeds
-git apply "$HOME\Downloads\relay-changes.patch"
-~~~
+Use WHISPER_MODEL=base or small. The downloader supplies the English en_US-lessac-medium voice. Keep PIPER_VOICE at that value unless you installed a compatible model and config. Multilingual recognition does not make that voice multilingual. For the default local-only speech setup leave GEMINI_FALLBACK_ENABLED=false. Claude receives the transcript and conversation history and can incur charges. If explicitly enabling Gemini, install ai-layer/requirements-gemini.txt in the same venv, set GEMINI_API_KEY and supported speech model IDs. This can send audio or reply text to Google on local inference failures. The Windows launcher requires healthy local models at startup even with fallback enabled.
 
-Stop on a conflict. No forced resets or deletion of local changes are needed. The patch contains a binary synthetic test WAV, so download it intact. To reverse an otherwise unmodified patch, check with git apply --reverse --check before using git apply --reverse. No secrets are included.
+## Use
 
-### Terminal 1 • PowerShell in the extracted project root
+Open http://127.0.0.1:5173/ and allow microphone access. Stay quiet for about two seconds. Speak a full question and pause. Speak during playback to interrupt. Select Low sensitivity if background speech triggers turns. Transcription runs at the end of a turn. If browser permission fails, allow the microphone on this origin and reload. Check http://127.0.0.1:8000/health for team mode and both readiness flags. Readiness verifies local models only. Authentication and billing are checked by the live provider when you send a message. Ctrl+C stops both servers. For repeat runs with installed dependencies use .venv\Scripts\python.exe run_relay.py.
 
-Use Python 3.11 or 3.12 and Node 22.12+ or 24. Tested on Python 3.12 and Node 24. Use a fresh environment for side-by-side testing.
+## Development
 
-~~~powershell
-if (!(Test-Path .\.venv\Scripts\python.exe)) { py -m venv .venv }
-.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt -r ai-layer\requirements.txt
-if (!(Test-Path backend\.env)) { Copy-Item backend\.env.example backend\.env }
-.\.venv\Scripts\python.exe backend\test_team.py
-.\.venv\Scripts\python.exe tests\failures.py
-Set-Location backend
-..\.venv\Scripts\python.exe -m uvicorn main:app --port 8000
-~~~
+The prebuilt frontend uses the same host on port 8000 and bundled defaults. To apply frontend/.env or source edits, run npm.cmd ci followed by npm.cmd run build in frontend with Node 24. The prebuild script generates local Silero assets. For development stop the launcher, run python -m uvicorn backend.main:app --port 8000 at the root in the venv and npm.cmd run dev in frontend. No separate AI server is needed.
 
-If your proxy requires SOCKS, install socksio in that same environment. The failures test deliberately produces two warning messages. The final line should say the checks passed.
+## Verification
 
-### Terminal 2 • PowerShell in the extracted project root
+With both servers stopped, run from the root in the venv after installing models.
 
-~~~powershell
-Set-Location frontend
-npm.cmd ci
-npm.cmd run dev
-~~~
+    python tests/local_routing.py
+    python tests/local_turn.py
+    python scripts/benchmark_local.py --model base --runs 3
+    python tests/failures.py
+    python -m pip install playwright
+    python -m playwright install chromium
+    python tests/browser_local.py
+    python tests/browser.py
 
-Open http://localhost:5173 in Chrome or Edge. Use the served URL, never double-click index.html. On the first run use demo mode. Ask a question, watch the loading lines and listen for the two-note tone. Click Start voice once and grant permission. Speak, pause, and speak again over playback. Pause mic releases the microphone and sends any active utterance. The square button stops the response. Type if microphone access is unavailable.
-
-### Enable real speech
-
-1. Replace any previously exposed credentials with new keys. Revoke old ones. Never enter them in frontend files, screenshots, chat, or Git.
-2. In backend/.env set AI_MODE=team, ANTHROPIC_API_KEY and GEMINI_API_KEY. Compare model names with backend/.env.example. Keep any account-specific working models. Existing nonempty environment values take priority, then backend/.env, then ai-layer/.env. Clear duplicate stale entries. Leave LIVE_STT=off initially.
-3. Restart Terminal 1's server after changing configuration. http://127.0.0.1:8000/health should return mode team. Health checks configuration only. Swagger is at http://127.0.0.1:8000/docs. A real question can incur API costs.
-4. Gemini transcribes completed utterances. For optional interim captions, set LIVE_STT=deepgram and DEEPGRAM_API_KEY in backend/.env. Set STT_LANGUAGE appropriately. This explicitly opts in to sending recorded speech to Deepgram, with Gemini fallback if live transcription fails or returns nothing. The optional provider requires separate access. The microphone streams locally to FastAPI in both modes.
-5. Gemini TTS uses the asynchronous Interactions streaming API with raw 24 kHz PCM. If the configured model only supports unary generation, try TTS_STREAM=0 for sentence-by-sentence generation. Check the stage and status in the backend log. A failed voice response falls back to text. A separate backend AI server is unnecessary.
-
-## Tests and measurement
-
-From a fresh PowerShell at the project root, with the demo server running, run .\.venv\Scripts\python.exe backend\smoke.py. For a live team server run .\.venv\Scripts\python.exe backend\measure.py and confirm the provider call. The benchmark also accepts a 16 kHz mono 16-bit WAV path. Its clock measures audio_end through first packet receipt. The UI estimates last voiced frame through scheduled playback. It includes the silence delay and estimated output latency. Test several short questions with headphones and record the median and slowest time. Compare like-for-like intervals. The 1,500 ms target must be verified against live services.
-
-The optional browser regression needs both local servers stopped and ports 8000 and 5173 free. In frontend run npm.cmd run build and npm.cmd run lint. From the project root run:
-
-~~~powershell
-.\.venv\Scripts\python.exe -m pip install playwright
-.\.venv\Scripts\python.exe -m playwright install chromium
-.\.venv\Scripts\python.exe tests\browser.py
-~~~
-
-The browser test uses an oscillator, local demo server and mock input. The AI adapter test mocks provider calls. For standalone live testing under ai-layer use test_ai.py, test_llm.py, test_tts.py or test_pipeline.py. The audio scripts use a supplied WAV path, local test_audio.wav or bundled sample-question.wav, in that order. The bundled question was synthesized offline with Flite. Standalone live scripts use paid services and can write WAV outputs.
-
-See HANDOFF.md for architecture, changed files and test coverage.
+The first browser test uses the local models with mocked Claude. The second runs an explicit offline test server for interruption, UI and reconnect tests. For offline Gemini adapter tests install the optional SDK and run python backend/test_team.py and python ai-layer/test_stt.py. backend/measure.py prompts before making a billable live request. Server time excludes endpoint silence and speaker output. The UI latency is an estimate.

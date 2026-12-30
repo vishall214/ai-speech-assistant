@@ -16,7 +16,6 @@ backend_dir = Path(__file__).resolve().parent
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 import pipeline as ai
-import live
 from contextlib import asynccontextmanager
 
 
@@ -52,16 +51,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type"], expose_headers=["X-Relay-Usage"],
 )
-use_live = (
-    ai.mode == "team"
-    and ai.router
-    and ai.router.stt == "gemini"
-    and os.getenv("LIVE_STT") == "deepgram"
-)
-if use_live and not os.getenv("DEEPGRAM_API_KEY"):
-    raise ValueError("LIVE_STT=deepgram requires DEEPGRAM_API_KEY")
 
 
 class Entry(BaseModel):
@@ -77,12 +68,11 @@ class Chat(BaseModel):
 @app.get("/")
 @app.get("/health")
 async def health():
-    return dict(status="ok", mode=ai.mode, live_stt=use_live, providers=providers())
+    p = providers()
+    ready = ai.mode == "team" and p["whisper_ready"] and p["piper_ready"]
+    return dict(status="ok" if ready else ("test" if ai.mode=="demo" else "degraded"), mode=ai.mode, providers=p)
 
 
-@app.get("/")
-async def root():
-    return dict(status="ok", service="Relay", mode=ai.mode)
 
 
 @app.post("/api/chat", response_class=PlainTextResponse)
@@ -110,8 +100,6 @@ class Turn:
         self.tasks = []
         self.cancelled = False
         self.pcm = bytearray()
-        self.queue = asyncio.Queue()
-        self.recognizer = None
         self.streaming = False
 
     def spawn(self, coro):
@@ -131,8 +119,6 @@ class Turn:
                 dict(type=kind, turn_id=self.number, request_id=self.rid, **data)
             )
 
-    async def partial(self, text):
-        await self.send("transcript_partial", text=text)
 
     async def run(self, value, mime, previous):
         start = perf_counter()
@@ -154,13 +140,7 @@ class Turn:
         try:
             async with asyncio.timeout(65):
                 if isinstance(value, bytes):
-                    text = ""
-                    if self.recognizer:
-                        try:
-                            text = await asyncio.wait_for(self.recognizer, 4)
-                        except Exception as exc:
-                            ai.failure("live STT", exc)
-                    value = text or await ai.recognize(value, mime)
+                    value = await ai.recognize(value, mime)
                     metrics["stt_ms"] = ai.elapsed(start)
                     if not value.strip():
                         await self.send(
@@ -174,9 +154,7 @@ class Turn:
                         "transcript_final",
                         text=value,
                         provider=(
-                            "deepgram"
-                            if text
-                            else ai.router.last_stt.get()
+                            ai.router.last_stt.get()
                             if ai.router
                             else "demo"
                         ),
@@ -245,8 +223,6 @@ async def voice(ws: WebSocket):
                             current = None
                             raise ValueError()
                         current.pcm.extend(frame)
-                        if current.recognizer:
-                            current.queue.put_nowait(frame)
                     else:
                         await begin({})
                         current.spawn(current.run(frame, mime, previous))
@@ -268,7 +244,7 @@ async def voice(ws: WebSocket):
                         dict(
                             type="session_ready",
                             mode=ai.mode,
-                            live_stt=use_live,
+
                             providers=providers(),
                         )
                     )
@@ -290,16 +266,11 @@ async def voice(ws: WebSocket):
                 elif kind == "audio_start":
                     await begin(msg)
                     current.streaming = True
-                    if use_live:
-                        current.recognizer = current.spawn(
-                            live.transcribe(current.queue, current.partial)
-                        )
                 elif kind == "audio_end" and current and current.streaming:
                     current.streaming = False
-                    current.queue.put_nowait(None)
                     audio = ai.wav(bytes(current.pcm), 16000)
                     current.pcm.clear()
-                    if not current.recognizer and not ai.validate_audio(audio, "audio/wav"):
+                    if not ai.validate_audio(audio, "audio/wav"):
                         await current.send(
                             "error",
                             code="INVALID_AUDIO",

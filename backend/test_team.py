@@ -10,7 +10,7 @@ os.environ.update(
     TTS_PROVIDER="gemini",
     GEMINI_API_KEY="offline",
     ANTHROPIC_API_KEY="offline",
-    LIVE_STT="off",
+
     TTS_STREAM="1",
 )
 from main import app

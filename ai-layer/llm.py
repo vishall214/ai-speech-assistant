@@ -13,14 +13,14 @@ def request(text, history=()):
         raise ValueError("Empty user question")
     return dict(
         model=os.getenv("ANTHROPIC_MODEL") or "claude-haiku-5-5",
-        max_tokens=300,
+        max_tokens=int(os.getenv("LLM_MAX_TOKENS","300")),
         system=(
             "You are a conversational voice assistant. Reply in the language of "
             "the latest question unless asked otherwise. Start with a short, "
             "useful sentence. Prefer two concise sentences unless details are "
             "requested. Use natural speech with no lists, tables or markdown."
         ),
-        messages=[*history[-10:], dict(role="user", content=text.strip())],
+        messages=[*history[-max(1,min(10,int(os.getenv("CONVERSATION_HISTORY_LIMIT","10")))):], dict(role="user", content=text.strip())],
     )
 
 

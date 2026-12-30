@@ -14,7 +14,6 @@ export class Session {
   micToken = 0
   state = {
     connection: 'Connecting',
-    sensitivity: localStorage.getItem('relay-sensitivity') || 'Balanced',
     sessionUsd: 0,
     phase: 'Ready',
     mode: '',
@@ -26,7 +25,7 @@ export class Session {
     calibrating: false,
     speechProbability: 0,
     noiseFloor: null,
-    vadReady: true,
+    vadReady: false,
     micPreset: 'balanced',
   }
   constructor(render) {
@@ -57,7 +56,7 @@ export class Session {
   connect() {
     this.disconnect()
     clearTimeout(this.retry)
-    this.set({ connection: 'Connecting', mode: '', live: false, notice: '' })
+    this.set({ connection: 'Connecting', mode: '',  notice: '' })
     const ws = new WebSocket(voice)
     this.ws = ws
     ws.onopen = () => {
@@ -83,7 +82,7 @@ export class Session {
       this.set({
         connection: 'Offline',
         mode: '',
-        live: false,
+
         notice: 'Voice disconnected. You can still try text chat.',
       })
     }
@@ -214,7 +213,7 @@ export class Session {
         connection: 'Connected',
         mode: p.mode,
         providers: p.providers,
-        live: p.live_stt,
+
         notice: '',
       })
       return
@@ -277,11 +276,15 @@ export class Session {
         break
     }
   }
+  setMicPreset(micPreset) {
+    localStorage.setItem('relay-mic-preset', micPreset)
+    this.set({micPreset})
+  }
   stopMic(flush = true) {
     this.micToken++
     this.mic?.stop(flush)
     this.mic = null
-    this.set({ mic: false, opening: false, calibrating: false })
+    this.set({ mic: false, opening: false, calibrating: false, vadReady:false, speechProbability:0 })
   }
   async toggle() {
     if (this.mic) {
@@ -297,9 +300,10 @@ export class Session {
         calibrate: (value) => {
           if (token === this.micToken) this.set({ calibrating: value })
         },
-        sensitivity: () => this.state.sensitivity,
+        preset: () => this.state.micPreset,
+        diagnostics: changes => { if (token === this.micToken) this.set(changes) },
         playing: () => this.player.busy,
-        lost: () => this.stopMic(),
+        lost: () => { if (token === this.micToken) this.stopMic() },
         start: () => {
           if (token !== this.micToken) return
           this.begin()
@@ -323,7 +327,8 @@ export class Session {
       }
       this.mic = mic
       this.set({ mic: true, opening: false })
-    } catch {
+    } catch (error) {
+      console.error(error.name, error.message)
       if (token === this.micToken)
         this.set({
           opening: false,

@@ -10,10 +10,12 @@ from pathlib import Path
 from time import perf_counter
 
 log = logging.getLogger("uvicorn.error")
-mode = (os.getenv("AI_MODE") or "demo").strip()
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai-layer"))
+import settings
+mode = "demo" if os.getenv("RELAY_OFFLINE_TEST") == "1" else "team"
 router = None
 if mode == "team":
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai-layer"))
+    if settings.required("ANTHROPIC_API_KEY").startswith("your-"): raise ValueError("Set a real ANTHROPIC_API_KEY in backend/.env")
     from local_speech import Router
     import usage
 
@@ -67,9 +69,9 @@ def validate_audio(data, mime):
         ) / 320
         rms = rms ** 0.5
         frame_count += 1
-        if rms >= 0.012:
+        if rms >= 0.003:
             voiced += 1
-    return frame_count > 0 and voiced / frame_count >= 0.10
+    return frame_count > 0 and voiced >= 4
 
 
 def elapsed(start):
@@ -78,7 +80,7 @@ def elapsed(start):
 
 def failure(stage, exc):
     # Never log user messages, audio, authorization headers or provider response bodies.
-    detail = str(exc).strip()
+    detail = "see provider readiness in health"
     if len(detail) > 300:
         detail = detail[:300]
     log.warning(

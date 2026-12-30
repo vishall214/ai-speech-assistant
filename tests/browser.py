@@ -16,7 +16,7 @@ ui = subprocess.Popen(
 server = subprocess.Popen(
     [py, "-m", "uvicorn", "main:app", "--port", backend_port, "--log-level", "warning"],
     cwd="backend",
-    env=dict(os.environ, AI_MODE="demo", FRONTEND_ORIGIN=frontend_origin),
+    env=dict(os.environ, RELAY_OFFLINE_TEST="1", FRONTEND_ORIGIN=frontend_origin),
 )
 try:
     time.sleep(2)
@@ -58,19 +58,23 @@ try:
         const start=AudioBufferSourceNode.prototype.start
         AudioBufferSourceNode.prototype.start=function(...args){
           window.starts++;if(!window.scheduled)window.scheduled=args[0];window.playctx=this.context
-          if(window.starts===3)setTimeout(()=>window.signal(.23),80)
           return start.apply(this,args)
         }
         navigator.mediaDevices.getUserMedia=async()=>{
-          const ctx=new AudioContext(),source=ctx.createBufferSource(),gain=ctx.createGain()
+          const ctx=new AudioContext(),gain=ctx.createGain();let source
           const dest=ctx.createMediaStreamDestination()
           const response=await fetch('/test-speech.wav')
-          source.buffer=await ctx.decodeAudioData(await response.arrayBuffer())
-          source.loop=true
-          gain.gain.value=0
-          source.connect(gain).connect(dest)
-          source.start()
-          window.signal=value=>{gain.gain.value=value}
+          const clip=await ctx.decodeAudioData(await response.arrayBuffer())
+          gain.connect(dest)
+          window.signal=value=>{
+            source?.disconnect()
+            gain.gain.value=value
+            if(!value)return
+            source=ctx.createBufferSource()
+            source.buffer=clip
+            source.connect(gain)
+            start.call(source,0,0.9)
+          }
           return dest.stream
         }
         """)
@@ -98,13 +102,16 @@ try:
         assert p.evaluate("starts===2 && !earlyLeak")
         p.get_by_text("Start voice").click()
         p.get_by_text("Pause mic").wait_for()
+        p.get_by_text("Calibrating microphone…").first.wait_for(state="hidden")
+        assert p.evaluate("!events.includes('audio_start')")
         p.evaluate("signal(1)")
         p.wait_for_function("events.includes('audio_start')")
         p.wait_for_timeout(220)
         p.evaluate("signal(0)")
         p.wait_for_function("events.includes('audio_end')")
+        p.wait_for_function("starts>=4")
         p.evaluate("signal(1)")
-        p.wait_for_timeout(500)
+        p.wait_for_timeout(720)
         p.evaluate("signal(0)")
         p.wait_for_function(
             "events.includes('interrupt') && events.filter(e=>e==='audio_start').length===2"

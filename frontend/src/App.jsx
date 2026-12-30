@@ -164,7 +164,7 @@ export default function App() {
             <div className="mic-status">
               <span>Speech {s.speechProbability ? Math.round(s.speechProbability * 100) : 0}%</span>
               <span>Noise {s.noiseFloor == null ? '—' : s.noiseFloor.toFixed(3)}</span>
-              <span>{s.vadReady ? 'Silero VAD' : 'Energy fallback'}</span>
+              <span>{s.vadReady ? 'Silero V5' : 'VAD inactive'}</span>
             </div>
           </details>
           <details>
@@ -188,10 +188,10 @@ export default function App() {
             ))}
             <small>
               Estimated from the last voiced frame or Send to scheduled
-              playback. Demo uses a tone.
+              playback.
             </small>
           </details>
-          <ProviderPanel s={s} bot={bot} />
+          <ProviderPanel s={s} />
         </aside>
         <article>
           <div className="title">
@@ -265,9 +265,7 @@ export default function App() {
           <footer>
             {s.mode === 'demo'
               ? 'Demo uses sample text and a tone.'
-              : s.live
-                ? 'Live captions via Deepgram'
-                : s.mic
+              : s.mic
                   ? 'Microphone on · pauses end each turn'
                   : 'Microphone off'}
           </footer>

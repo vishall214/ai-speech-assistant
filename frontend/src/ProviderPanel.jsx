@@ -1,30 +1,10 @@
-export function ProviderPanel({ s, bot }) {
+export function ProviderPanel({ s }) {
   const p = s.providers,
     u = s.cost
   return (
     <details className="providers">
       <summary>Voice settings & usage</summary>
-      <div className="measure">
-        Silero VAD
-        <select
-          aria-label="Microphone sensitivity"
-          value={s.sensitivity}
-          onChange={(e) => {
-            localStorage.setItem('relay-sensitivity', e.target.value)
-            bot.set({ sensitivity: e.target.value })
-          }}
-        >
-          {['Low', 'Balanced', 'High'].map((x) => (
-            <option key={x}>{x}</option>
-          ))}
-        </select>
-        <button
-          disabled={!s.mic || s.calibrating}
-          onClick={() => bot.mic?.calibrate()}
-        >
-          Recalibrate
-        </button>
-      </div>
+
       {s.mode === 'team' && p && (
         <>
           <p>

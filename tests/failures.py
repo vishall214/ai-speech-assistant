@@ -6,8 +6,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-os.environ.update(AI_MODE="demo", FRONTEND_ORIGIN="http://localhost:5173")
-import main, pipeline, live
+os.environ.update(RELAY_OFFLINE_TEST="1", FRONTEND_ORIGIN="http://localhost:5173")
+import main, pipeline
 
 
 async def broken(text):
@@ -29,10 +29,7 @@ async def failed_stt(audio, mime):
     raise ValueError()
 
 
-async def partial(queue, send):
-    await queue.get()
-    await send("Testing")
-    await queue.get()
+async def recognized(*args):
     return "Testing audio"
 
 
@@ -72,12 +69,12 @@ with TestClient(main.app) as client:
             send("interrupt")
             expect("interrupted")
             with (
-                patch.object(main, "use_live", True),
-                patch.object(live, "transcribe", partial),
+                
+                patch.object(pipeline, "recognize", recognized),
             ):
                 send("audio_start", request_id=3)
-                ws.send_bytes(bytes(100))
-                assert expect("transcript_partial")["text"] == "Testing"
+                ws.send_bytes(b"\x00\x10" * 8000)
+
                 send("audio_end")
                 assert expect("transcript_final")["text"] == "Testing audio"
                 for _ in range(2):
@@ -86,5 +83,5 @@ with TestClient(main.app) as client:
                 expect("assistant_done")
         send("stop_session")
 print(
-    "Validation, fallback, streaming overlap, cancellation and partial transcript tests passed"
+    "Validation, fallback, streaming overlap, cancellation and final transcript tests passed"
 )

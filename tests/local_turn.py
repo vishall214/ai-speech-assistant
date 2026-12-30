@@ -13,7 +13,7 @@ os.environ.update(
     STT_PROVIDER="faster_whisper",
     TTS_PROVIDER="piper",
     GEMINI_FALLBACK_ENABLED="false",
-    LIVE_STT="off",
+
 )
 from main import app
 from fastapi.testclient import TestClient
@@ -36,6 +36,12 @@ class Reply:
         return SimpleNamespace(usage=SimpleNamespace(input_tokens=42, output_tokens=12))
 
 
+if "--serve" in sys.argv:
+    import uvicorn
+    with patch.object(llm.stream_client.messages, "stream", return_value=Reply()):
+        uvicorn.run(app, host="127.0.0.1", port=8000)
+    sys.exit(0)
+
 with (
     patch.object(llm.stream_client.messages, "stream", return_value=Reply()),
     TestClient(app) as client,
@@ -47,7 +53,7 @@ with (
         ws.send_json(dict(type="start_session", mime_type="audio/wav"))
         assert ws.receive_json()["type"] == "session_ready"
         ws.send_json(dict(type="audio_start", request_id=7))
-        with wave.open(str(root / "ai-layer/sample-question.wav")) as wav:
+        with wave.open(str(root / "frontend/public/test-speech.wav")) as wav:
             while block := wav.readframes(512):
                 ws.send_bytes(block)
         ws.send_json(dict(type="audio_end"))

@@ -15,7 +15,7 @@ from local_speech import Router, Unavailable
 
 async def main():
     r = Router()
-    sample = (root / "ai-layer/sample-question.wav").read_bytes()
+    sample = (root / "frontend/public/test-speech.wav").read_bytes()
 
     async def cloud_tts(text):
         yield b"12"

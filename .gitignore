@@ -2,6 +2,11 @@
 node_modules/
 dist/
 .env
-models/
 
-models/
+
+
+
+/models/
+__pycache__/
+*.pyc
+/frontend/public/relay-vad/

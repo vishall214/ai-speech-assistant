@@ -24,7 +24,7 @@ async def run():
     try:
         await r.startup()
         print(r.status())
-        data = (root / "ai-layer/sample-question.wav").read_bytes()
+        data = (root / "frontend/public/test-speech.wav").read_bytes()
         for _ in range(max(1, args.runs)):
             t = time.perf_counter()
             answer = await r.recognize(data, "audio/wav")
